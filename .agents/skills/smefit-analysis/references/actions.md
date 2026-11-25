@@ -105,9 +105,9 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Plot the principal-direction weights as a heatmap.
 - `plot_pca_spectrum(pca: smefit.pca.PCA, latex_label: collections.abc.Callable) -> matplotlib.figure.Figure`
   - Plot the eigenvalue spectrum, with the flat-direction threshold marked.
-- `plot_posterior_contours(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, hatch: bool = True) -> matplotlib.figure.Figure`
+- `plot_posterior_contours(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, hatch: bool = True, show_best_fit: bool = False) -> matplotlib.figure.Figure`
   - Plot the pairwise 2D posterior contours of one fit, as a corner plot.
-- `plot_posterior_contours_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, hatch: bool = True) -> matplotlib.figure.Figure`
+- `plot_posterior_contours_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, hatch: bool = True, show_best_fit: bool = False) -> matplotlib.figure.Figure`
   - Overlay the pairwise 2D posterior contours of several fits.
 - `plot_posterior_correlations(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, cmap: str = 'RdBu_r', value_fmt: str = '{:.2f}', colorbar: bool = True) -> matplotlib.figure.Figure`
   - Plot the posterior correlations of one fit's free coefficients.

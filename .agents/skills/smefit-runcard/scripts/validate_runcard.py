@@ -13,6 +13,7 @@ Exit codes: 0 = valid, 1 = errors found, 2 = cannot read input.
 """
 
 import argparse
+import ast
 import json
 import re
 import subprocess
@@ -47,6 +48,18 @@ FIT_READING_ACTIONS = {"report", "plot_posterior_correlations"}
 # Actions that read only the commondata files, so a runcard running only these
 # needs no theory_path or coefficients. Same source and fallback rule as above.
 COMMONDATA_ACTIONS = {"dataset_table", "write_dataset_table"}
+
+
+def in_fitcontext(action):
+    """Whether an `actions_:` entry runs under the `fitcontext` namespace.
+
+    `fits::fitcontext pca_spectrum` takes the datasets, coefficients and the rest of
+    the setup from each fit, so any action runs there with none of its own.
+    """
+    if not isinstance(action, str):
+        return False
+    head = action.split("(", 1)[0].split()
+    return len(head) > 1 and "fitcontext" in head[0].split("::")
 
 
 def action_name(action):
@@ -330,6 +343,10 @@ def check_coefficients_against_theory(coefficients, operators, rep):
             )
 
 
+def _is_positive_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
 def check_datasets(runcard, keys, rep, resolver):
     operators = set()  # union of operator keys across the selected datasets/orders
     datasets = runcard.get("datasets")
@@ -356,6 +373,10 @@ def check_datasets(runcard, keys, rep, resolver):
 
     entry_keys = set(keys["dataset_entry_keys"]) if keys else set()
 
+    global_cut = runcard.get("max_scale")
+    if global_cut is not None and not _is_positive_number(global_cut):
+        rep.error(f"max_scale must be a positive number (GeV), got {global_cut!r}")
+
     for i, entry in enumerate(datasets):
         label = f"datasets[{i}]"
         if not isinstance(entry, dict) or "name" not in entry:
@@ -368,6 +389,9 @@ def check_datasets(runcard, keys, rep, resolver):
                 rep.warn(f"{label}: unknown key '{k}' (known: {sorted(entry_keys)})")
         if "order" not in entry:
             rep.error(f"{label}: missing 'order' (e.g. LO or NLO_QCD)")
+        cut = entry.get("max_scale")
+        if cut is not None and not _is_positive_number(cut):
+            rep.error(f"{label}: max_scale must be a positive number (GeV) or null")
         if data_dir and not (data_dir / f"{name}.yaml").exists():
             rep.error(f"{label}: no commondata file {data_dir / (name + '.yaml')}")
         if theory_dir:
@@ -397,6 +421,16 @@ def check_datasets(runcard, keys, rep, resolver):
                 block = theory[entry["order"]]
                 if isinstance(block, dict):
                     operators.update(k for k in block if k != "SM" and "*" not in k)
+            # max_scale: the entry's (null exempting it), else the global one.
+            cut = entry["max_scale"] if "max_scale" in entry else global_cut
+            scales = theory.get("scales")
+            if _is_positive_number(cut) and isinstance(scales, list) and scales:
+                if all(float(scale) > cut for scale in scales):
+                    rep.error(
+                        f"{label}: max_scale {cut:g} removes every data point "
+                        f"(scales {min(scales):g}-{max(scales):g}); drop the "
+                        "dataset or set max_scale: null on its entry"
+                    )
             cov = entry.get("theory_cov", "current")
             if f"theory_cov_{cov}" not in theory:
                 available = sorted(
@@ -495,6 +529,54 @@ def check_rge_rg_matrix(value, label, resolver, rep):
         rep.error(f"{label}: {RGE_MATRIX_FILENAME} not found in {resolved}")
 
 
+def _constructor_takes_max_scale(module_path, class_name):
+    """Whether ``class_name``'s ``__init__`` in ``module_path`` takes a
+    ``max_scale`` argument (or ``**kwargs``); ``None`` when that cannot be told
+    from the source without importing it."""
+    try:
+        tree = ast.parse(Path(module_path).read_text())
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                    args = item.args
+                    names = {a.arg for a in args.args + args.kwonlyargs}
+                    return "max_scale" in names or args.kwarg is not None
+            return None  # inherited constructor
+    return None
+
+
+def check_external_max_scale(runcard, class_name, cfg, module_path, label, rep):
+    """An external chi2 entry's cut: its own max_scale, else the global one,
+    reaches the module's constructor, which must take it."""
+    own = cfg.get("max_scale")
+    if own is not None and not _is_positive_number(own):
+        rep.error(f"{label}: max_scale must be a positive number (GeV) or null")
+        return
+    cut = cfg["max_scale"] if "max_scale" in cfg else runcard.get("max_scale")
+    if not _is_positive_number(cut) or module_path is None:
+        return
+    if _constructor_takes_max_scale(module_path, class_name) is False:
+        rep.error(
+            f"{label}: max_scale {cut:g} applies to it, but {class_name} takes "
+            "no max_scale argument, so it cannot be cut; implement the cut in "
+            "the module or set max_scale: null on its entry"
+        )
+
+
+def _has_scale_cut(runcard):
+    """Whether a max_scale cut applies to any dataset of the runcard."""
+    global_cut = runcard.get("max_scale")
+    datasets = runcard.get("datasets") or []
+    return any(
+        (entry["max_scale"] if "max_scale" in entry else global_cut) is not None
+        for entry in datasets
+        if isinstance(entry, dict)
+    )
+
+
 def check_actions(runcard, rep, nonlinear_exprs=()):
     actions = runcard.get("actions_")
     if not actions:
@@ -518,6 +600,11 @@ def check_actions(runcard, rep, nonlinear_exprs=()):
         ):
             rep.error(
                 "actions_: 'report' requires a 'template_text' (or 'template') key"
+            )
+        if action == "write_pseudodata" and _has_scale_cut(runcard):
+            rep.error(
+                "actions_: 'write_pseudodata' generates the pseudodata uncut — "
+                "remove max_scale and apply it in the fits that use it"
             )
         if action in ULTRANEST_ACTIONS and "bayesian_update" in runcard:
             rep.error(
@@ -587,19 +674,21 @@ def main():
     # it reports on are whatever each fit was run with. Its actions have to
     # agree — 'fits:' next to a fit action means the runcard *does* fit
     # something, and it is a fit runcard like any other, held to the
-    # requirements below. Only actions_ is read; an action that a report
-    # template calls is not seen here. Such a runcard may still list
-    # 'datasets': plot_data_theory_comparison draws them with the fit's model,
-    # read from the fit's own data_path/theory_path.
+    # requirements below — unless it runs under 'fitcontext', which takes the
+    # whole setup from each fit. Only actions_ is read; an action that a report
+    # template calls is not seen here.
     fit_reading = set((keys or {}).get("fit_reading_actions") or FIT_READING_ACTIONS)
     raw_actions = runcard.get("actions_")
-    action_names = {
-        action_name(a) for a in (raw_actions if isinstance(raw_actions, list) else [])
-    }
+    actions = raw_actions if isinstance(raw_actions, list) else []
+    action_names = {action_name(a) for a in actions}
     reads_fits_only = (
-        bool(runcard.get("fits"))
-        and not ("external_chi2" in runcard or "coefficients" in runcard)
-        and action_names <= fit_reading
+        bool(runcard.get("fits") or runcard.get("fit"))
+        and not (
+            "datasets" in runcard
+            or "external_chi2" in runcard
+            or "coefficients" in runcard
+        )
+        and all(in_fitcontext(a) or action_name(a) in fit_reading for a in actions)
     )
 
     if (
@@ -631,7 +720,7 @@ def main():
             "to actions_ to write dataset_table.tex from datasets and data_path only"
         )
 
-    if "datasets" in runcard and not reads_fits_only:
+    if "datasets" in runcard:
         required = (
             ("data_path",) if reads_commondata_only else ("data_path", "theory_path")
         )
@@ -700,6 +789,7 @@ def main():
                     check_rg_matrix(
                         cfg["rg_matrix"], f"{label}.rg_matrix", resolver, rep
                     )
+                check_external_max_scale(runcard, cname, cfg, resolved, label, rep)
 
     check_bayesian_update(runcard.get("bayesian_update"), resolver, rep)
 

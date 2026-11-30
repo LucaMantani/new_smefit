@@ -13,11 +13,11 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 
-def fisher_information_matrices(datasets_chi2, gd_best_fit):
+def fisher_information_matrices(datasets_chi2, best_fit_point):
     """Compute per-dataset Fisher information matrices at the best-fit point.
 
     For each source (data-based dataset or external chi2), the Fisher matrix is
-    F = 0.5 * H where H is the Hessian of the chi2 evaluated at ``gd_best_fit``.
+    F = 0.5 * H where H is the Hessian of the chi2 evaluated at ``best_fit_point``.
     To evaluate at the coefficient baseline values, set ``sm_solution: true`` in the
     ``gradient_descent_settings`` runcard block.
 
@@ -25,9 +25,9 @@ def fisher_information_matrices(datasets_chi2, gd_best_fit):
     ----------
     datasets_chi2 : list of Chi2
         Per-dataset chi2 objects (including any external chi2 contributions).
-    gd_best_fit : jnp.ndarray
-        Best-fit coefficient vector of shape ``(n_free,)`` produced by the
-        ``gd_best_fit`` node.
+    best_fit_point : jnp.ndarray
+        Best-fit coefficient vector of shape ``(n_free,)``: the gradient-descent
+        result, or a fit's stored best fit under ``fitcontext``.
 
     Returns
     -------
@@ -36,7 +36,7 @@ def fisher_information_matrices(datasets_chi2, gd_best_fit):
         coeff_names as both index and columns.
     """
     coeff_names = datasets_chi2[0].param_names
-    c0 = gd_best_fit
+    c0 = best_fit_point
     log.info(
         "Computing Fisher information matrices for %d sources, %d free coefficients.",
         len(datasets_chi2),
@@ -51,7 +51,7 @@ def fisher_information_matrices(datasets_chi2, gd_best_fit):
     return result
 
 
-def total_fisher_information_matrix(chi2, gd_best_fit):
+def total_fisher_information_matrix(chi2, best_fit_point):
     """Fisher information matrix of the full likelihood at the best-fit point.
 
     ``F = 0.5 * H``, with ``H`` the Hessian of the total chi2.
@@ -63,7 +63,7 @@ def total_fisher_information_matrix(chi2, gd_best_fit):
     ----------
     chi2 : Chi2
         The total chi2 (data and any external contributions).
-    gd_best_fit : jnp.ndarray
+    best_fit_point : jnp.ndarray
         Best-fit coefficient vector of shape ``(n_free,)``.
 
     Returns
@@ -71,7 +71,7 @@ def total_fisher_information_matrix(chi2, gd_best_fit):
     pd.DataFrame
         Square, with coeff_names as both index and columns.
     """
-    F = np.array(0.5 * jax.hessian(chi2)(gd_best_fit))
+    F = np.array(0.5 * jax.hessian(chi2)(best_fit_point))
     return pd.DataFrame(F, index=chi2.param_names, columns=chi2.param_names)
 
 
@@ -133,6 +133,57 @@ def aggregate_fisher_information_matrices(
         group_name: sum(fim[source_names[i]] for i in indices)
         for group_name, indices in groups
     }
+
+
+def _fisher_in_pca_basis(fisher_information_matrices, data_groups, pca, unrotated_fit):
+    """The ``aggregate_fisher_information_matrices`` of ``pcabasis``: each
+    source's Fisher matrix rotated into the principal components, ``V^T F_k V``.
+
+    When no systematic is shared across datasets, the rotated matrices sum to
+    ``diag(pca.eigenvalues)``, so the normalised Fisher diagonals and the global
+    information matrix coincide in this basis. A shared one enters the total
+    likelihood ``pca`` diagonalises but no per-dataset block, and the two differ.
+    Shares on a flat component are meaningless and logged.
+
+    Wiring, as an ``ExplicitNode`` worker of ``produce_pcabasis``:
+
+    - it aggregates ``fisher_information_matrices`` itself, since inside
+      ``pcabasis`` the aggregate is this node;
+    - ``unrotated_fit`` is unused and pins the node to ``pcabasis``: otherwise
+      reportengine stores the result in ``fitcontext``, overwriting the
+      coefficient-basis matrices. The rotated ``fit`` would need samples.
+
+    Parameters
+    ----------
+    fisher_information_matrices : dict[str, pd.DataFrame]
+    data_groups : dict[str, list[str]]
+    pca : smefit.pca.PCA
+        Over exactly the coefficients of the Fisher matrices.
+    unrotated_fit : smefit.fit_result.Fit
+        Unused; see above.
+
+    Returns
+    -------
+    dict[str, pd.DataFrame]
+        Source -> rotated Fisher matrix, indexed by ``pca.component_names``.
+    """
+    del unrotated_fit  # the namespace pin, see the docstring
+    aggregated = aggregate_fisher_information_matrices(
+        fisher_information_matrices, data_groups
+    )
+    flat = [
+        name for name, is_flat in zip(pca.component_names, pca.flat_mask) if is_flat
+    ]
+    if flat:
+        log.warning(
+            "Fisher information in the PCA basis: %s flat (lambda/lambda_max < "
+            "%g), so the shares of the sources in %s are not meaningful.",
+            ", ".join(flat),
+            pca.threshold,
+            "it" if len(flat) == 1 else "them",
+        )
+
+    return {source: pca.rotate_matrix(fisher) for source, fisher in aggregated.items()}
 
 
 ############################

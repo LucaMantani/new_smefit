@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import pytest
 import yaml
 
-from smefit.loader import load_dataset, load_theory
+from smefit.loader import load_dataset, load_scales, load_theory
 
 # ---------------------------------------------------------------------------
 # load_dataset
@@ -70,6 +70,40 @@ def test_load_dataset_length_mismatch(tmp_path):
     }
     (tmp_path / "TMP.yaml").write_text(yaml.dump(data))
     with pytest.raises(ValueError):
+        load_dataset(tmp_path, {"name": "TMP"})
+
+
+def test_load_dataset_empty_systematics(tmp_path):
+    data = {
+        "dataset_name": "TMP",
+        "num_data": 3,
+        "data_central": [1.0, 2.0, 3.0],
+        "statistical_error": [0.1, 0.2, 0.3],
+        "systematics": [],
+        "sys_names": [],
+        "sys_type": [],
+    }
+    (tmp_path / "TMP.yaml").write_text(yaml.dump(data))
+    ds = load_dataset(tmp_path, {"name": "TMP"})
+    assert ds.syst_err.shape == (0, 3)
+    # the data axis must survive, so per-point cuts still apply
+    keep = jnp.array([True, False, True])
+    assert ds.select(keep).syst_err.shape == (0, 2)
+    assert load_dataset(tmp_path, {"name": "TMP"}, keep=keep).num_data == 2
+
+
+def test_load_dataset_systematics_shape_mismatch(tmp_path):
+    data = {
+        "dataset_name": "TMP",
+        "num_data": 3,
+        "data_central": [1.0, 2.0, 3.0],
+        "statistical_error": [0.1, 0.2, 0.3],
+        "systematics": [[0.05, 0.10]],  # 2 points, but num_data=3
+        "sys_names": ["UNCORR"],
+        "sys_type": ["ADD"],
+    }
+    (tmp_path / "TMP.yaml").write_text(yaml.dump(data))
+    with pytest.raises(ValueError, match="systematics shape"):
         load_dataset(tmp_path, {"name": "TMP"})
 
 
@@ -149,3 +183,18 @@ def test_load_theory_zero_cov_type(fixtures_theory_path):
 def test_load_theory_not_found(fixtures_theory_path):
     with pytest.raises(FileNotFoundError):
         load_theory(fixtures_theory_path, {"name": "NONEXISTENT", "order": "NLO"})
+
+
+# ---------------------------------------------------------------------------
+# load_scales
+# ---------------------------------------------------------------------------
+
+
+def test_load_scales(fixtures_theory_path):
+    scales = load_scales(fixtures_theory_path, "TESTDATA")
+    assert scales.tolist() == [100.0, 100.0, 100.0]
+
+
+def test_load_scales_not_found(fixtures_theory_path):
+    with pytest.raises(FileNotFoundError, match="NONEXISTENT"):
+        load_scales(fixtures_theory_path, "NONEXISTENT")

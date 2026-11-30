@@ -28,7 +28,7 @@ reportengine (see runcard-keys.md for what each resource needs).
 | Mass scan (one free mass parameter, others constrained to it) | `mass_scan_table` | chi2_scan_settings (+ `rge`, re-run per scan point) |
 | Pseudodata / projections | `write_pseudodata` | pseudodata_settings |
 | Likelihood timing benchmark | `chi2_timing` | none |
-| Report (Fisher information, tables, plots) | `report` | template_text + optimizer_settings/gradient_descent_settings (Fisher needs gd_best_fit) |
+| Report (Fisher information, tables, plots) | `report` | template_text + optimizer_settings/gradient_descent_settings (Fisher needs best_fit_point, i.e. gd_best_fit) |
 
 ## Actions — valid under `actions_:`
 
@@ -66,8 +66,12 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Tabulate the confidence bounds of several fits side by side.
 - `coefficient_bounds_table(fit, latex_label, params_to_plot=None, round_val=3, bounds_levels=None, interval_types=None) -> 'pd.DataFrame'`
   - Tabulate the confidence bounds of one fit.
+- `data_groups_chi2_comparison_table(fits, fits_datasets_chi2_values, latex_label, round_val=3, show_baseline_chi2=True)`
+  - Compare the chi2 per data point of each data group across fits.
 - `dataset_table(dataset_info)`
   - The datasets of the runcard, as :func:`write_dataset_table` lists them.
+- `datasets_chi2_comparison_table(fits, fits_datasets_chi2_values, latex_label, round_val=3, show_baseline_chi2=True)`
+  - Compare the chi2 per data point of each dataset across fits, in blocks by data group.
 - `fisher_diagonals_normalised(aggregate_fisher_information_matrices, latex_label, params_to_plot=None)`
   - Extract row-normalised diagonals of per-source Fisher matrices.
 - `global_information_table(global_information_matrix, latex_label, params_to_plot=None)`
@@ -83,18 +87,32 @@ reportengine (see runcard-keys.md for what each resource needs).
 
 - `plot_chi2_scan(individual_chi2_scans, latex_label)`
   - Plot the 1D chi2 scan for each free coefficient.
-- `plot_data_theory_comparison(fit, fit_model, latex_label)`
-  - Compare the data with the SM and with the EFT at a fit's posterior.
+- `plot_coefficient_bounds(fit, latex_label, params_to_plot=None, bounds_levels=None, interval_types=None, x_log=False, lin_thr=0.01, x_min=None, x_max=None, rescale_bounds=True)`
+  - Plot the confidence bounds of one fit, one coefficient per row.
+- `plot_coefficient_bounds_comparison(fits, latex_label, params_to_plot=None, bounds_levels=None, interval_types=None, x_log=False, lin_thr=0.01, x_min=None, x_max=None, rescale_bounds=True)`
+  - Overlay the confidence bounds of several fits, one coefficient per row.
 - `plot_fisher_diagonals_heatmap(fisher_diagonals_normalised, cmap='Blues', value_fmt='{:.1f}', colorbar=False)`
   - Plot the Fisher diagonals matrix as a heatmap.
 - `plot_global_information_heatmap(global_information_table, cmap='Blues', value_fmt='{:.1f}', colorbar=False)`
   - Plot the global information matrix as a heatmap.
+- `plot_mass_reach(fit, latex_label, params_to_plot=None, bounds_levels=None, interval_types=None, y_log=True, y_min=None, y_max=None)`
+  - Plot the mass reach :math:`\Lambda/\sqrt{|c_i|}` of one fit, one bar per coefficient.
+- `plot_mass_reach_comparison(fits, latex_label, params_to_plot=None, bounds_levels=None, interval_types=None, y_log=True, y_min=None, y_max=None)`
+  - Compare the mass reach of several fits, one group of bars per coefficient.
 - `plot_pca_components_heatmap(pca_components, cmap='RdBu_r', value_fmt='{:.2f}', colorbar=True)`
   - Plot the principal-direction weights as a heatmap.
 - `plot_pca_spectrum(pca, latex_label)`
   - Plot the eigenvalue spectrum, with the flat-direction threshold marked.
+- `plot_posterior_contours(fit, latex_label, params_to_plot=None, bounds_levels=None, hatch=True)`
+  - Plot the pairwise 2D posterior contours of one fit, as a corner plot.
+- `plot_posterior_contours_comparison(fits, latex_label, params_to_plot=None, bounds_levels=None, hatch=True)`
+  - Overlay the pairwise 2D posterior contours of several fits.
 - `plot_posterior_correlations(fit, latex_label, params_to_plot=None, cmap='RdBu_r', value_fmt='{:.2f}', colorbar=True)`
   - Plot the posterior correlations of one fit's free coefficients.
+- `plot_posterior_histograms(fit, latex_label, params_to_plot=None, n_bins=30, n_cols=4)`
+  - Plot the marginal posterior of every coefficient of one fit.
+- `plot_posterior_histograms_comparison(fits, latex_label, params_to_plot=None, n_bins=30, shared_bins=False, n_cols=4)`
+  - Overlay the marginal posteriors of several fits, one panel per coefficient.
 
 ### `smefit.utils_actions`
 
@@ -129,6 +147,8 @@ names in tracebacks. They are resolved for you.
 
 ### `smefit.gradient_descent`
 
+- `best_fit_point(gd_best_fit)`
+  - The point at which nodes evaluate the likelihood around its best fit.
 - `gd_best_fit(chi2, optimizer, gradient_descent_settings)`
   - Determine the best-fit coefficient vector via gradient descent.
 - `gd_minimize(chi2, optimizer, start, n_steps=2000, tol=1e-08)`
@@ -173,12 +193,17 @@ names in tracebacks. They are resolved for you.
 
 - `aggregate_fisher_information_matrices(fisher_information_matrices, data_groups=None)`
   - Aggregate Fisher matrices by summing within each group.
-- `fisher_information_matrices(datasets_chi2, gd_best_fit)`
+- `fisher_information_matrices(datasets_chi2, best_fit_point)`
   - Compute per-dataset Fisher information matrices at the best-fit point.
 - `global_information_matrix(aggregate_fisher_information_matrices)`
   - Compute the constraining power of each source on each coefficient.
-- `total_fisher_information_matrix(chi2, gd_best_fit)`
+- `total_fisher_information_matrix(chi2, best_fit_point)`
   - Fisher information matrix of the full likelihood at the best-fit point.
+
+### `smefit.dataset_chi2`
+
+- `datasets_chi2_values(datasets_chi2, best_fit_point, coefficients, data_groups)`
+  - The chi2 of each dataset at ``best_fit_point`` and at the baseline of ``coefficients``, with its group and size.
 
 ### `smefit.pca`
 

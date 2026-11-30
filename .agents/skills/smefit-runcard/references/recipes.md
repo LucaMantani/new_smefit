@@ -166,6 +166,13 @@ directory must contain `fit_results.json` and `input/runcard.yaml` (both are
 written automatically by every fit run). Datasets already used in the previous
 fit must NOT be repeated in this runcard, or they are double-counted.
 
+The previous fit's likelihood is rebuilt from its runcard, so the run stops if
+any of its commondata/theory files or external chi2 modules changed since it ran
+(checked against its `input/manifest.json`). There is no override: the prior
+pairs the previous fit's samples with its rebuilt likelihood, and with other
+files the update would be biased. Restore the files, or rerun the previous fit
+on the new ones.
+
 ## External chi2 modules
 
 For likelihoods that cannot be expressed as commondata+theory files
@@ -189,7 +196,25 @@ auto-downloaded from the server when missing.
 
 Contract for the class: constructor accepts `coefficients=`, `rge_dict=`, plus
 the extra keys verbatim; instance exposes `compute_chi2(coeffs)`, `num_data`,
-and `param_names`. A runcard may have `external_chi2` with no `datasets:` at
+and `param_names`. To support an energy-scale cut, the constructor also takes
+`max_scale=None` and applies it to its data. If the module's data is in
+commondata/theory files, load it through the API as a one-dataset runcard, and
+the cut is the one `datasets` get (see "Cutting data points above an energy
+scale"):
+
+```python
+from smefit.api import smefitAPI
+
+spec = dict(
+    data_path=...,
+    theory_path=...,
+    datasets=[{"name": NAME, "order": order, "max_scale": max_scale}],
+)
+data = smefitAPI.data(**spec)  # DataGroup, already cut
+theory = smefitAPI.theory(**spec)  # TheoryGroup, cut the same way
+```
+
+The shipped Drell-Yan modules do exactly this. A runcard may have `external_chi2` with no `datasets:` at
 all — then the fit runs on external likelihoods alone.
 
 ## chi2 scans
@@ -259,6 +284,60 @@ coefficient (the mass), with every Wilson coefficient tied to it through an
   (`gev_per_tev` in `produce_individual_mass_rge_matrix` /
   `produce_individual_mass_ext_chi2_func`), so `rge.init_scale` in the runcard
   stays in GeV like everywhere else.
+
+## Cutting data points above an energy scale
+
+`max_scale` (GeV) drops every data point whose scale — the `scales` entry of its
+theory file, the scale `rge.obs_scale: dynamic` runs to — is above the cut, from
+the commondata and the theory alike (central values, errors, systematics,
+predictions, theory covmat). A point exactly at the cut is kept.
+
+```yaml
+max_scale: 3000.0            # global cut, all datasets
+datasets:
+  - {name: ATLAS_tt_13TeV_ljets_2016_Mtt, order: NLO_QCD, max_scale: 1500}  # own cut
+  - {name: FCCee_240_H_HADR, order: LO, max_scale: null}                     # exempt
+  - {name: CMS_tt_13TeV_ljets_2016_Mtt, order: NLO_QCD}                     # global cut
+```
+
+- The entry's `max_scale` overrides the global one; `null` on an entry exempts
+  that dataset. Either form alone is fine.
+- A cut that removes every point of a dataset is an error, not a silent drop:
+  remove the dataset or exempt it. `validate_runcard.py` catches this up front.
+- A cut needs `theory_path`, as the scales live in the theory files.
+- Pseudodata is generated uncut: `write_pseudodata` refuses a runcard with a
+  cut. Generate on every point and apply `max_scale` in the fits that use it.
+- `max_scale` is a fit setup key, so it is recorded with the fit and
+  `fits::fitcontext` rebuilds the cut likelihood.
+- The scale is whatever the theory file records per point; check it is the
+  variable you mean to cut on (for a binned distribution, which point of the bin
+  it stands for).
+
+External likelihoods take the cut the same way: an `external_chi2` entry's own
+`max_scale` overrides the global one, and `null` exempts it.
+
+```yaml
+max_scale: 1000.0
+external_chi2:
+  CMS_DYMee_13TeV:
+    path: new_smefit/external_chi2/drell_yan/CMS_DYMee_13TeV.py
+    order: NLO_QCD
+    max_scale: 2000.0          # own cut; omit it for the global one
+  FCCee_OO:
+    path: ...
+    max_scale: null            # exempt: the module takes no cut
+```
+
+- smefit works out the entry's cut and passes it to the module's constructor
+  as `max_scale=`, only when there is one. The module cuts its own data, so the
+  cut does whatever the module says it does: the shipped Drell-Yan modules drop
+  the bins above it, like `datasets`.
+- A cut that reaches a module whose constructor takes no `max_scale` is an
+  error, never left uncut: exempt the entry with `max_scale: null`. Only the
+  Drell-Yan modules take one at the moment, so a global cut together with any
+  other external chi2 needs that `null`. `validate_runcard.py` catches this up
+  front.
+- See `templates/ultranest_fit_with_scale_cut.yaml`.
 
 ## Pseudodata / projections
 
@@ -408,6 +487,155 @@ actions_:
   annotated with its value, so there is no separate table. It rejects a fit run
   with `run_individual_*_fits`: its coefficients were never sampled together.
 
+### Marginal posterior histograms
+
+`plot_posterior_histograms` draws the marginal posterior of every free and
+`expr`-constrained coefficient of one fit (fixed ones are left out), one panel
+each, so it goes inside `{@with fits@}`. `plot_posterior_histograms_comparison`
+overlays **every fit under `fits:`** in its own colour — one figure for the
+whole list, so it is called plainly. One runcard can do both.
+Template: `posterior_histograms.yaml`.
+
+```yaml
+fits:
+  - {name: analytical_fit, path: '.', label: '$\mathrm{Analytic}$'}
+  - {name: ultranest_fit, path: '.', label: '$\mathrm{UltraNest}$'}
+template_text: |
+  {@plot_posterior_histograms_comparison@}
+  {@with fits@}
+  ## {@fit@}
+  {@plot_posterior_histograms@}
+  {@endwith@}
+actions_:
+  - report(main=True)
+```
+
+- `n_bins` (default 30) bins per fit; `n_cols` (default 4) panels per row;
+  `params_to_plot` picks and orders the panels — in the comparison, on the
+  union of the fits' coefficients.
+- In the comparison each fit is binned over its own range, so a narrow
+  posterior beside a wide one keeps all its bins. `shared_bins: true` gives
+  every fit on a panel the same bins instead, so the bars line up. The
+  single-fit plot does not take it.
+- Histograms are normalised, so fits with different numbers of samples
+  compare directly. The legend names each fit by its `label`.
+- A coefficient one fit did not sample just has no histogram from it. Fits run
+  with `run_individual_*_fits` are accepted by both: the marginals are what
+  each sampled.
+
+### Any action on a finished fit: `fitcontext`
+
+`fitcontext` puts a fit's own setup in scope, so an action that builds a
+likelihood runs on a fit already run, with no `datasets`/`coefficients` in this
+runcard. The Fisher, global information and PCA actions are the usual ones.
+Template: `report_from_fit.yaml`.
+
+```yaml
+fits:
+  - {name: ultranest_fit, path: '.', label: '$\mathrm{UltraNest}$'}
+
+template_text: |
+  {@with fits::fitcontext@}
+  ## {@fit@}
+  {@fisher_diagonals_normalised@}
+  {@plot_fisher_diagonals_heatmap@}
+  {@global_information_table@}
+  {@plot_global_information_heatmap@}
+  {@endwith@}
+actions_:
+  - report(main=True)
+```
+
+- Under `actions_:` the same is `- fits::fitcontext pca_spectrum`; with a
+  single `fit:` key it is `fitcontext` alone.
+- Taken from each fit: `datasets` (with their `group:` labels), `coefficients`,
+  `data_path`, `theory_path`, `use_quad`, `use_t0`, `use_theory_covmat`, `rge`,
+  `external_chi2`, `bayesian_update`. Everything else — `params_to_plot`,
+  `latex_labels`, `pca_settings`, … — is this runcard's. A setup key the fit does
+  not set must not be set here either: it is refused, as it would otherwise
+  stand in for the fit's default.
+- Without `fitcontext`, as in `report.yaml`, the actions read this runcard's own
+  setup.
+- The fit's stored best fit is the `best_fit_point` of the context, so
+  `gradient_descent_settings` has no effect. For a sampler fit that point is the
+  best sample rather than the exact minimum. With quadratic corrections it can
+  have negative curvature, which the global information matrix refuses.
+- The fit's database must be available locally, and so must the previous fit of
+  a `bayesian_update` (downloaded if missing). Its RGE matrix is reused, but an
+  external likelihood is rebuilt as its entry says, so it reruns its RGE unless
+  the entry names an `rg_matrix`.
+- A `run_individual_*_fits` fit is rejected: its best-fit values are not a joint
+  point. A `bayesian_update` fit logs a warning, as the rebuilt likelihood covers
+  only the data of the update and not the previous fit.
+- The PCA actions need a `pca_settings:` block in this runcard, which may be empty
+  and applies to every fit. PCA also refuses negative curvature, and the error
+  stops the whole run, not just that fit's section.
+- For one output per fit use the table and figure actions —
+  `- fits::fitcontext pca_spectrum`, `pca_components`, `plot_pca_spectrum` —
+  which reportengine names after the namespace
+  (`tables/<fit_name>_fitcontext_pca_spectrum.csv`). `run_pca` writes a single
+  `pca.json`, so it is for one fit only.
+
+### A fit in its PCA basis: `pcabasis`
+
+`pcabasis`, nested under `fitcontext`, rotates the fit's posterior into the
+principal components of its own Fisher matrix. The actions inside it are the
+ordinary ones — `plot_coefficient_bounds`, `coefficient_bounds_table`,
+`plot_posterior_histograms`, `plot_posterior_contours`,
+`plot_posterior_correlations`, `fisher_diagonals_normalised`,
+`plot_fisher_diagonals_heatmap` — now with one row (or panel) per component.
+Template: `pca_posterior.yaml`.
+
+```yaml
+fits:
+  - {name: analytical_fit, path: '.'}
+pca_settings: {}
+
+template_text: |
+  {@with fits::fitcontext@}
+  ## {@fit@}
+  {@with pcabasis@}
+  {@plot_coefficient_bounds@}
+  {@coefficient_bounds_table@}
+  {@plot_posterior_histograms@}
+  {@plot_posterior_correlations@}
+  {@fisher_diagonals_normalised@}
+  {@plot_fisher_diagonals_heatmap@}
+  {@endwith@}
+  {@endwith@}
+actions_:
+  - report(main=True)
+```
+
+- Under `actions_:` it is `- fits::fitcontext::pcabasis coefficient_bounds_table`.
+  Outputs carry the namespace in their name
+  (`<fit_name>_fitcontext_pcabasis_coefficient_bounds_table.csv`), so they sit
+  beside the coefficient-basis ones without clashing.
+- The Fisher routines read the per-dataset Fisher matrices rotated into the
+  components, so a row says which datasets fix that component. When no
+  systematic is shared across datasets they sum to a diagonal matrix in this
+  basis, and `global_information_table` gives the same numbers as
+  `fisher_diagonals_normalised`. A shared one (a common luminosity, say) enters
+  the likelihood the PCA is taken of but no per-dataset matrix, and the two
+  tables then differ. A flat component's Fisher shares are noise and logged as
+  such; `global_information_table` refuses it.
+- It needs a likelihood to take the PCA of: `fits::pcabasis` alone, in a runcard
+  of fits only, is refused. Everything the `fitcontext` recipe says about the
+  PCA applies — a `pca_settings:` block, and no negative curvature at the
+  fit's stored best fit, which a sampler fit with quadratics may have.
+- `params_to_plot` is read as everywhere else, so inside `pcabasis` it must name
+  components: `[PC2, PC1]`. A list naming only coefficients selects nothing
+  there and stops the run; one serving both bases names both,
+  `[OpD, PC2, PC1]`, each basis keeping the names it has.
+- A component is a unit-norm combination of coefficients, so its bounds are in
+  the same units. The bounds plot labels its axis `c_i` in either basis.
+- The components diagonalise the Fisher matrix at the best fit, so their
+  posterior correlations vanish only as far as the likelihood is Gaussian
+  there: correlations in `plot_posterior_correlations` signal quadratic terms
+  or prior edges that the PCA does not see.
+- There is no comparison across fits: each has its own PCA, so `PC1` is a
+  different direction in each. A `run_individual_*_fits` fit is rejected.
+
 ### Coefficient bounds table
 
 `coefficient_bounds_table` tabulates, per fit, the confidence bounds of every
@@ -469,6 +697,63 @@ template_text: |
 - Written to `tables/coefficient_bounds_comparison_table.csv`. The per-fit CSVs
   are only written if the report also asks for `coefficient_bounds_table`.
 
+#### The chi2 of each dataset, fit by fit
+
+`datasets_chi2_comparison_table` compares how well each fit describes its
+data: the chi2 per data point of every dataset, at each fit's stored best-fit
+point and at its baseline. Like the bounds comparison it takes the whole
+`fits:` list and goes
+**outside** any `{@with fits@}` loop; a runcard of `fits:` alone is enough,
+since each fit's likelihood is rebuilt from its own setup (as under
+`fits::fitcontext`):
+
+```yaml
+template_text: |
+  # Dataset chi2
+  {@datasets_chi2_comparison_table@}
+```
+
+- One table, in a block per data group, from the `group:` of each dataset
+  (and external chi2) in each fit's own runcard; datasets without one are under
+  `Other`, last. A dataset two fits put in different groups is listed under
+  both. A single table rather than one per group, so that every group is drawn
+  at the same column widths.
+- Columns: a block per fit, headed by its label: its own `N_dat`, then its
+  `chi2/N_dat` in two sub-columns, `best fit` and `baseline`. `N_dat` is per
+  fit because fits may differ in their datasets (or their points, e.g. with
+  different `data_path`s). The baseline is the
+  fit's own (the `baseline_value` of its free coefficients, zero unless set, so
+  the SM by default), so fits with different baselines are each compared with
+  theirs and no SM fit is needed. `show_baseline_chi2: false` (a top-level
+  key, or an action argument) leaves the `baseline` columns out. A dataset a fit does not have is empty in all
+  of that fit's columns.
+  `round_val` (default 3) sets the decimals.
+- Each block ends in a `Total` row, the group's summed chi2 over its summed
+  data points, fit by fit; the last row, `All` / `Total`, is the same over
+  every dataset. A blank row separates the blocks (index `("", "")` in the
+  CSV, so drop those rows when reading it back).
+- In a `Total`, each fit's `N_dat` and `chi2/N_dat` are over the datasets of
+  the block it has.
+- Each dataset is evaluated on its own block of the fit covariance matrix:
+  correlations between datasets are left out, of the totals too.
+- Written to `tables/datasets_chi2_comparison_table.csv`.
+- Fits run one coefficient at a time (`run_individual_*_fits`) are refused:
+  their best-fit values are not one point of the likelihood.
+
+`data_groups_chi2_comparison_table` is the same comparison with only the
+group totals: one row per data group (in the same order, `Other` last), then
+`Total` over every dataset. It takes the same keys (`show_baseline_chi2`,
+`round_val`), and its rows are exactly the `Total` rows of
+`datasets_chi2_comparison_table`, so the two can go in one report:
+
+```yaml
+template_text: |
+  # Chi2 by data group
+  {@data_groups_chi2_comparison_table@}
+```
+
+Written to `tables/data_groups_chi2_comparison_table.csv` (no blank rows).
+
 ### Configuring an action
 
 There is no settings block for how a figure looks, and none is needed: an
@@ -518,7 +803,7 @@ params_to_plot: [OtG, OtW, OpQM, OpQ3]
 
 It is the mechanism above, but the one key meant to be shared: sharing keeps a
 report's figures and tables talking about the same operators in the same order.
-Taken today by `plot_posterior_correlations`, `fisher_diagonals_normalised`,
+Taken today by `plot_posterior_correlations`, `plot_posterior_histograms(_comparison)`, `fisher_diagonals_normalised`,
 `global_information_table` and `coefficient_bounds_table` — so the Fisher and
 GIM tables' CSVs and the heatmaps drawn from them are restricted together, and a bounds table lists the same operators as
 the correlation heatmap beside it. An action argument still overrides it for one figure.

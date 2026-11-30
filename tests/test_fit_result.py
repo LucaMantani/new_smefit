@@ -1,15 +1,22 @@
 """Unit tests for smefit.fit_result — FitResult, FitResultGroup and Fit."""
 
+from __future__ import annotations
+
 import json
 import math
+from typing import TYPE_CHECKING
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
 from smefit import credible_intervals
 from smefit.fit_result import Fit, FitResult, FitResultGroup
+
+if TYPE_CHECKING:
+    from smefit.pca import PCA
 
 
 def _make_result(
@@ -394,6 +401,15 @@ def test_label_is_given_by_the_caller_not_the_fit_directory(tmp_path):
     )
 
 
+def test_contours_are_given_by_the_caller_not_the_fit_directory(tmp_path):
+    """Like a label, how a fit's contours are drawn is the runcard's choice."""
+    out = _write_runcard(tmp_path / "my_fit")
+    _make_written_result().write(out)
+
+    assert Fit.from_folder(out).contours == "kde"
+    assert Fit.from_folder(out, contours="gaussian").contours == "gaussian"
+
+
 def _write_summary(path):
     """The ``fit_results.json`` a ``run_individual_*_fits`` run leaves behind."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
@@ -551,6 +567,133 @@ def test_rebuild_runcard_adds_no_rge_block_to_a_fit_without_one(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Checking a rebuild against the fit's input manifest
+# ---------------------------------------------------------------------------
+
+
+def _fit_on_database(tmp_path, fixtures_data_path, fixtures_theory_path):
+    """A fit run on a writable copy of the fixture database, with its input_manifest."""
+    import shutil
+
+    from smefit.input_manifest import InputManifest
+
+    data, theory = tmp_path / "commondata", tmp_path / "theory"
+    shutil.copytree(fixtures_data_path, data)
+    shutil.copytree(fixtures_theory_path, theory)
+    datasets = [{"name": "TESTDATA", "order": "NLO"}]
+
+    out = tmp_path / "my_fit"
+    (out / "input").mkdir(parents=True)
+    runcard = {
+        "data_path": str(data),
+        "theory_path": str(theory),
+        "datasets": datasets,
+        "actions_": ["run_analytic_fit"],
+    }
+    (out / "input" / "runcard.yaml").write_text(yaml.dump(runcard))
+    _make_written_result().write(out)
+    InputManifest.from_runcard(runcard).write(out)
+    return Fit.from_folder(out), data, theory
+
+
+def test_rebuild_from_unchanged_inputs_does_not_warn(
+    tmp_path, caplog, fixtures_data_path, fixtures_theory_path
+):
+    fit, _, _ = _fit_on_database(tmp_path, fixtures_data_path, fixtures_theory_path)
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        fit.rebuild_runcard()
+
+    assert caplog.records == []
+
+
+def test_rebuild_from_changed_inputs_raises_naming_them(
+    tmp_path, fixtures_data_path, fixtures_theory_path
+):
+    fit, _, theory = _fit_on_database(
+        tmp_path, fixtures_data_path, fixtures_theory_path
+    )
+    with open(theory / "TESTDATA.json", "a") as f:
+        f.write("\n")
+
+    with pytest.raises(ValueError, match="theory/TESTDATA.json: changed"):
+        fit.rebuild_runcard()
+
+
+def test_rebuild_from_changed_inputs_can_be_allowed(
+    tmp_path, caplog, fixtures_data_path, fixtures_theory_path
+):
+    fit, _, theory = _fit_on_database(
+        tmp_path, fixtures_data_path, fixtures_theory_path
+    )
+    with open(theory / "TESTDATA.json", "a") as f:
+        f.write("\n")
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        runcard = fit.rebuild_runcard(allow_changed_inputs=True)
+
+    assert "theory/TESTDATA.json: changed" in caplog.text
+    assert runcard == fit.fit_runcard
+
+
+def test_rebuild_with_a_missing_input_only_warns(
+    tmp_path, caplog, fixtures_data_path, fixtures_theory_path
+):
+    """A rebuild that needs the file fails loading it; one that does not is fine."""
+    fit, data, _ = _fit_on_database(tmp_path, fixtures_data_path, fixtures_theory_path)
+    (data / "TESTDATA.yaml").unlink()
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        runcard = fit.rebuild_runcard()
+
+    assert "commondata/TESTDATA.yaml: missing" in caplog.text
+    assert runcard == fit.fit_runcard
+
+
+def test_rebuild_with_a_different_smefit_only_warns(
+    tmp_path, caplog, fixtures_data_path, fixtures_theory_path
+):
+    import json
+
+    fit, _, _ = _fit_on_database(tmp_path, fixtures_data_path, fixtures_theory_path)
+    manifest = fit.path / "input" / "manifest.json"
+    payload = json.loads(manifest.read_text())
+    payload["smefit_commit"] = "old-commit"
+    manifest.write_text(json.dumps(payload))
+    fit = Fit.from_folder(fit.path)
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        fit.rebuild_runcard()
+
+    assert "smefit commit: old-commit ->" in caplog.text
+
+
+def test_rebuild_of_a_fit_without_a_manifest_is_unchecked(tmp_path, caplog):
+    fit = _fit_with(tmp_path)
+
+    with caplog.at_level("INFO", logger="smefit.fit_result"):
+        fit.rebuild_runcard()
+
+    assert "has no input manifest" in caplog.text
+
+
+def test_rebuild_without_a_database_directory_only_warns(
+    tmp_path, caplog, fixtures_data_path, fixtures_theory_path
+):
+    """An absent commondata directory must not block e.g. a theory-only rebuild."""
+    import shutil
+
+    fit, data, _ = _fit_on_database(tmp_path, fixtures_data_path, fixtures_theory_path)
+    shutil.rmtree(data)
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        runcard = fit.rebuild_runcard()
+
+    assert "commondata/TESTDATA.yaml: missing" in caplog.text
+    assert runcard == fit.fit_runcard
+
+
+# ---------------------------------------------------------------------------
 # Fit metadata: read from the runcard, never from the payload
 # ---------------------------------------------------------------------------
 
@@ -561,6 +704,29 @@ def test_use_quad_comes_from_the_runcard(tmp_path, use_quad):
     _make_written_result().write(out)
 
     assert Fit.from_folder(out).use_quad is use_quad
+
+
+def test_fixed_coefficients_are_those_held_at_a_value():
+    """Only a constant value counts; an expr coefficient has a distribution."""
+    fit = Fit(
+        fit_results=_make_written_result(),
+        fit_name="my_fit",
+        fit_runcard={
+            "coefficients": {
+                "OpA": {"free": True, "prior": {"dist": "uniform"}},
+                "OpB": {"free": False, "vars": ["OpA"], "expr": "OpA**2"},
+                "OpC": {"free": False, "value": 0.0},
+            }
+        },
+    )
+
+    assert fit.fixed_coefficients == ["OpC"]
+
+
+def test_fixed_coefficients_is_empty_without_a_runcard():
+    assert (
+        Fit(fit_results=_make_written_result(), fit_name="f").fixed_coefficients == []
+    )
 
 
 def test_use_quad_ignores_a_stale_payload_entry(tmp_path):
@@ -917,6 +1083,85 @@ def test_confidence_bounds_keep_every_piece_of_a_disjoint_region(monkeypatch):
     assert fit.confidence_bounds(68, interval_type="fake")["OtG"] == pieces
 
 
+def test_confidence_bounds_bound_only_the_params_asked_for(joint_fit):
+    """In the fit's order, not the order asked, and a name the fit does not
+    bound is ignored."""
+    assert list(joint_fit.confidence_bounds(68, params=["OpQM", "OtG", "OpNope"])) == [
+        "OtG",
+        "OpQM",
+    ]
+    assert list(joint_fit.confidence_bounds(68, params=["OpQM"])) == ["OpQM"]
+
+
+def _counting_interval(monkeypatch, name="counting"):
+    """Register an interval type that records the first sample of every
+    coefficient it bounds — OtG's samples start at 0, OpQM's at 1."""
+    calls = []
+
+    def counting(values, _level, _bounds):
+        calls.append(float(values[0]))
+        return [(0.0, 1.0)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, name, counting)
+    return calls
+
+
+def test_confidence_bounds_compute_each_coefficient_once(monkeypatch, joint_fit):
+    """A report draws the same bounds in a plot, a comparison plot and a
+    table: the second call reads the first one's work."""
+    calls = _counting_interval(monkeypatch)
+
+    first = joint_fit.confidence_bounds(68, interval_type="counting")
+    second = joint_fit.confidence_bounds(68, interval_type="counting")
+
+    assert first == second
+    assert calls == [0.0, 1.0]
+
+
+def test_confidence_bounds_compute_only_what_params_left_out(monkeypatch, joint_fit):
+    calls = _counting_interval(monkeypatch)
+
+    joint_fit.confidence_bounds(68, interval_type="counting", params=["OtG"])
+    joint_fit.confidence_bounds(68, interval_type="counting")
+
+    assert calls == [0.0, 1.0]
+
+
+def test_confidence_bounds_cache_by_level_value_and_interval_type(
+    monkeypatch, joint_fit
+):
+    """68 and 68.0 are one level; another level or interval type is not a
+    cache hit."""
+    calls = _counting_interval(monkeypatch)
+    other = _counting_interval(monkeypatch, name="other")
+
+    joint_fit.confidence_bounds(68, interval_type="counting", params=["OtG"])
+    joint_fit.confidence_bounds(68.0, interval_type="counting", params=["OtG"])
+    assert calls == [0.0]
+
+    joint_fit.confidence_bounds(95, interval_type="counting", params=["OtG"])
+    joint_fit.confidence_bounds(68, interval_type="other", params=["OtG"])
+    assert calls == [0.0, 0.0]
+    assert other == [0.0]
+
+
+def test_confidence_bounds_cannot_be_corrupted_through_their_result(joint_fit):
+    joint_fit.confidence_bounds(68)["OtG"].append((-1.0, -2.0))
+    assert len(joint_fit.confidence_bounds(68)["OtG"]) == 1
+
+
+def test_confidence_bounds_still_validate_on_a_cache_hit(joint_fit):
+    joint_fit.confidence_bounds(68)
+    with pytest.raises(ValueError, match="Unknown interval_type"):
+        joint_fit.confidence_bounds(68, interval_type="hpd")
+
+
+def test_bounded_parameters_are_the_free_coefficients_with_samples():
+    fit = _joint_fit("fit", {"OtG": _RAMP})
+    fit.fit_results.free_parameters = ["OtG", "OpQM"]
+    assert fit.bounded_parameters == ["OtG"]
+
+
 def test_confidence_bounds_reject_an_unknown_interval_type(joint_fit):
     """The error lists what is available, so a typo is a one-line fix."""
     with pytest.raises(ValueError, match="'hpd'.*\\['eti', 'hdi'\\]"):
@@ -1032,3 +1277,183 @@ def test_hdi_bounds_of_a_positivity_bound_coefficient_start_at_zero():
 
     assert low == 0.0
     assert high == pytest.approx(1.96, abs=0.1)
+
+
+# ---------------------------------------------------------------------------
+# Fit.in_pca_basis: the posterior rotated into the principal components
+# ---------------------------------------------------------------------------
+
+
+def _pca_over(fisher: np.ndarray, names: list[str]) -> PCA:
+    """The PCA node run on a hand-built Fisher matrix."""
+    from smefit.pca import pca
+
+    frame = pd.DataFrame(np.asarray(fisher, dtype=float), index=names, columns=names)
+    return pca(frame, {"threshold": 1.0e-12, "min_weight": 0.01})
+
+
+def _gaussian_fit(fisher: np.ndarray, names: list[str], n_samples: int = 20000) -> Fit:
+    """A fit whose samples are drawn from the Gaussian of covariance F^-1 / 2.
+
+    That is the posterior of chi2 = c^T H c with H = 2F, so its principal
+    components are uncorrelated with variance 1 / (2 lambda_i).
+    """
+    rng = np.random.default_rng(0)
+    cov = 0.5 * np.linalg.inv(np.asarray(fisher, dtype=float))
+    draws = rng.multivariate_normal(np.zeros(len(names)), cov, size=n_samples)
+    result = FitResult(
+        free_parameters=list(names),
+        best_fit_point={name: 0.0 for name in names},
+        max_loglikelihood=-3.0,
+        num_data=8,
+        logz=-1.5,
+        samples={name: jnp.array(draws[:, i]) for i, name in enumerate(names)},
+    )
+    return Fit(fit_results=result, fit_name="gaussian", label="$G$")
+
+
+_FISHER: np.ndarray = np.array([[4.0, 1.5], [1.5, 1.0]])
+
+
+def test_in_pca_basis_names_the_components() -> None:
+    fit = _gaussian_fit(_FISHER, ["OpA", "OpB"])
+    rotated = fit.in_pca_basis(_pca_over(_FISHER, ["OpA", "OpB"]))
+
+    assert rotated.fit_results.free_parameters == ["PC1", "PC2"]
+    assert set(rotated.fit_results.samples) == {"PC1", "PC2"}
+    assert set(rotated.fit_results.best_fit_point) == {"PC1", "PC2"}
+
+
+def test_in_pca_basis_decorrelates_a_gaussian_posterior() -> None:
+    """For a Gaussian whose curvature is the Fisher matrix, the PCs are the
+    axes of the ellipse: uncorrelated, with variance 1 / (2 lambda_i)."""
+    names = ["OpA", "OpB"]
+    decomposition = _pca_over(_FISHER, names)
+    rotated = _gaussian_fit(_FISHER, names).in_pca_basis(decomposition)
+
+    corr = rotated.fit_results.correlations
+    assert abs(corr.loc["PC1", "PC2"]) < 0.02
+    variances = [
+        float(jnp.var(rotated.fit_results.samples[pc])) for pc in ["PC1", "PC2"]
+    ]
+    np.testing.assert_allclose(variances, 0.5 / decomposition.eigenvalues, rtol=0.03)
+
+
+def test_in_pca_basis_is_a_rotation() -> None:
+    """Not centred: each sample keeps its norm, and the samples are V^T c."""
+    names = ["OpA", "OpB"]
+    decomposition = _pca_over(_FISHER, names)
+    fit = _gaussian_fit(_FISHER, names, n_samples=50)
+    rotated = fit.in_pca_basis(decomposition)
+
+    c = np.stack([np.asarray(fit.fit_results.samples[n]) for n in names], axis=1)
+    p = np.stack(
+        [np.asarray(rotated.fit_results.samples[pc]) for pc in ["PC1", "PC2"]], axis=1
+    )
+    # samples are held as jnp arrays, float32 unless x64 is enabled
+    np.testing.assert_allclose(p, c @ decomposition.eigenvectors, rtol=1e-5)
+    np.testing.assert_allclose(
+        np.linalg.norm(p, axis=1), np.linalg.norm(c, axis=1), rtol=1e-5
+    )
+
+
+def test_in_pca_basis_rotates_the_best_fit_point() -> None:
+    names = ["OpA", "OpB"]
+    decomposition = _pca_over(_FISHER, names)
+    fit = _gaussian_fit(_FISHER, names, n_samples=10)
+    fit.fit_results.best_fit_point = {"OpA": 1.0, "OpB": -2.0, "OpExpr": 5.0}
+
+    best = fit.in_pca_basis(decomposition).fit_results.best_fit_point
+
+    expected = np.array([1.0, -2.0]) @ decomposition.eigenvectors
+    assert [best["PC1"], best["PC2"]] == pytest.approx(list(expected))
+
+
+def test_in_pca_basis_matches_coefficients_by_name_not_position() -> None:
+    """A PCA listing the coefficients in another order rotates the same way."""
+    fit = _gaussian_fit(_FISHER, ["OpA", "OpB"], n_samples=50)
+    swapped = _FISHER[::-1, ::-1]
+
+    straight = fit.in_pca_basis(_pca_over(_FISHER, ["OpA", "OpB"]))
+    reordered = fit.in_pca_basis(_pca_over(swapped, ["OpB", "OpA"]))
+
+    for pc in ["PC1", "PC2"]:
+        np.testing.assert_allclose(
+            reordered.fit_results.samples[pc], straight.fit_results.samples[pc]
+        )
+
+
+def test_in_pca_basis_drops_constrained_samples_and_priors() -> None:
+    names = ["OpA", "OpB"]
+    fit = _gaussian_fit(_FISHER, names, n_samples=10)
+    fit.fit_results.samples["OpExpr"] = fit.fit_results.samples["OpA"] ** 2
+    fit.fit_results.prior_specs = {
+        n: {"dist": "uniform", "low": 0.0, "high": 1.0} for n in names
+    }
+
+    rotated = fit.in_pca_basis(_pca_over(_FISHER, names)).fit_results
+
+    assert set(rotated.samples) == {"PC1", "PC2"}
+    assert rotated.prior_specs is None
+    assert rotated.whitening_transformation is None
+
+
+def test_in_pca_basis_keeps_the_fit_metadata_and_leaves_the_original() -> None:
+    names = ["OpA", "OpB"]
+    fit = _gaussian_fit(_FISHER, names, n_samples=10)
+    fit.fit_runcard = {"use_quad": True}
+
+    rotated = fit.in_pca_basis(_pca_over(_FISHER, names))
+
+    assert rotated is not fit
+    assert (rotated.fit_name, rotated.plot_label, rotated.use_quad) == (
+        "gaussian",
+        "$G$",
+        True,
+    )
+    assert rotated.fit_results.max_loglikelihood == -3.0
+    assert rotated.fit_results.num_data == 8
+    assert rotated.fit_results.logz == -1.5
+    assert fit.fit_results.free_parameters == names
+
+
+def test_in_pca_basis_feeds_confidence_bounds() -> None:
+    """The point of the rotation: posterior routines read PCs unchanged."""
+    names = ["OpA", "OpB"]
+    decomposition = _pca_over(_FISHER, names)
+    rotated = _gaussian_fit(_FISHER, names).in_pca_basis(decomposition)
+
+    bounds = rotated.confidence_bounds(95)
+
+    assert list(bounds) == ["PC1", "PC2"]
+    for i, pc in enumerate(["PC1", "PC2"]):
+        [(low, high)] = bounds[pc]
+        sigma = np.sqrt(0.5 / decomposition.eigenvalues[i])
+        assert (high - low) / 2 == pytest.approx(1.96 * sigma, rel=0.05)
+
+
+def test_in_pca_basis_refuses_a_pca_over_other_coefficients() -> None:
+    fit = _gaussian_fit(_FISHER, ["OpA", "OpB"], n_samples=10)
+
+    with pytest.raises(ValueError, match="same coefficients"):
+        fit.in_pca_basis(_pca_over(_FISHER, ["OpA", "OpC"]))
+
+
+def test_in_pca_basis_refuses_a_fit_without_samples() -> None:
+    fit = Fit(fit_results=_make_result(free=("OpA", "OpB")), fit_name="empty")
+
+    with pytest.raises(ValueError, match="no posterior samples"):
+        fit.in_pca_basis(_pca_over(_FISHER, ["OpA", "OpB"]))
+
+
+def test_in_pca_basis_refuses_individual_fits() -> None:
+    group = FitResultGroup(
+        [
+            _make_individual_result("OpA", best_val=0.0, samples_vals=[0.0, 1.0]),
+            _make_individual_result("OpB", best_val=0.0, samples_vals=[0.0, 1.0]),
+        ]
+    )
+    fit = Fit(fit_results=group, fit_name="individual")
+
+    with pytest.raises(ValueError, match="one coefficient at a time"):
+        fit.in_pca_basis(_pca_over(_FISHER, ["OpA", "OpB"]))

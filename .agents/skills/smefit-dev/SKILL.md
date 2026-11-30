@@ -397,6 +397,118 @@ protection against misspelling it.
    the `fit_reading_actions` list in `runcard-keys.json`: it is what tells
    `validate_runcard.py` that a `fits:`-only runcard running this action needs
    no `datasets`/`coefficients` of its own.
+7. **A node that recomputes something from a loaded fit** (its chi2, its
+   predictions at the best fit, …) rebuilds it through the API from
+   `fit.rebuild_runcard()` — never by reimplementing the config logic on
+   `Fit`. `rebuild_runcard` checks the fit's `input/manifest.json` and raises
+   a `ValueError` when a commondata/theory/external chi2 file changed since the
+   fit ran — the recomputed quantity would not be the fit's.
+
+   Where recomputing from changed files is still meaningful (a report asking
+   how an old fit does on corrected data), accept it through a plain
+   `allow_changed_inputs=False` parameter, which makes it a top-level runcard
+   key, and pass it on — one key for the whole run, never a per-feature
+   sub-key:
+
+   ```python
+   def plot_predictions_at_best_fit(fit, allow_changed_inputs=False):
+       from smefit.api import smefitAPI  # local: smefit.api imports every provider
+
+       runcard = fit.rebuild_runcard(allow_changed_inputs=allow_changed_inputs)
+       model = smefitAPI.eft_model(**runcard)
+       ...
+   ```
+
+   Where it is not, leave the parameter out: the Bayesian update has none,
+   because its prior pairs the stored samples with the rebuilt likelihood,
+   which agree only on unchanged files. Only rebuilding is checked: a node
+   that reads the stored samples alone needs none of this.
+
+## A fit's setup as a namespace: `fitcontext`
+
+`produce_fitcontext` (`smefit/config.py`) returns the setup keys of a fit
+already run (`_FIT_SETUP_KEYS`: datasets, coefficients, paths, covariance
+flags, `rge`, `external_chi2`, `bayesian_update`), parsed, plus its stored
+best-fit point as `best_fit_point`. A runcard uses it as a namespace —
+`- fits::fitcontext pca_spectrum`, `{@with fits::fitcontext@}` — and reportengine
+looks a name up in the namespace before building it, so every node under it
+rebuilds `chi2`, `datasets_chi2`, `data_groups`, … from the fit's setup.
+
+So a node that should also work on a finished fit needs **no code for it**: do
+not give it a `fit` parameter or a fit/runcard dispatch, write it on the setup
+keys like any other node. Three rules keep that true:
+
+- **No state on the config outside the namespace.** Under `fits::fitcontext`
+  one `smefitConfig` builds the nodes of every fit. A `produce_` caching its
+  result on `self` must key the cache on its inputs (`self._cached(resource,
+  key, build)`), and a `parse_` must put everything it reads into its return
+  value: a value kept on `self` is the first fit's, handed to all the others.
+  The setup keys are parsed by a config of their own, so state a `parse_`
+  keeps on `self` never reaches this one at all.
+- **A node evaluated at the best fit takes `best_fit_point`**, not
+  `gd_best_fit`. Outside `fitcontext` the first is the second; under it, it is
+  the fit's stored point and no descent runs. Take `gd_best_fit` only when the
+  node needs an actual gradient descent, as `hessian_fit` does.
+- **A new setup key goes into `_FIT_SETUP_KEYS`**, or under `fitcontext` the
+  runcard's value (or the provider default) stands in for the fit's. A key
+  saying how to fit (sampler, optimizer, whitening settings) or how to report
+  is not a setup key.
+
+## A transformed fit as a namespace: `pcabasis`
+
+`produce_pcabasis` (`smefit/config.py`) is the other direction: where
+`fitcontext` keeps `fit` and replaces the setup around it, `pcabasis` replaces
+`fit` itself, by the fit rotated into its principal components
+(`Fit.in_pca_basis`), and the per-source Fisher matrices, by the same matrices
+rotated into those components. Every routine taking either then reports in
+that basis, so a transformed view of a fit needs **no second copy of any action** — do not
+write a `plot_<basis>_bounds` beside `plot_coefficient_bounds`.
+
+```python
+def produce_pcabasis(self, fit, coefficients=None):
+    ...
+    return {
+        "unrotated_fit": fit,
+        "fit": ExplicitNode(_fit_in_pca_basis),  # (unrotated_fit, pca)
+        # (fisher_information_matrices, data_groups, pca, unrotated_fit)
+        "aggregate_fisher_information_matrices": ExplicitNode(_fisher_in_pca_basis),
+    }
+```
+
+The rotation needs `pca`, a provider, which exists only once the graph runs and
+which a `produce_` therefore cannot take. So the namespace holds `fit` as an
+`ExplicitNode`, and the node's result replaces it. Rules for a namespace of
+this kind:
+
+- **The worker reads the original from the namespace, under another name.**
+  reportengine stores a node's result at the outermost namespace holding all of
+  its inputs (`_make_callspec`, `reportengine/resourcebuilder.py`). A worker
+  closing over `fit` and taking only `pca` is placed in `fitcontext`: its result
+  overwrites the `fit` there, and the `ExplicitNode` stays in `pcabasis`, where
+  consumers receive it raw (`'ExplicitNode' object has no attribute …`).
+  `unrotated_fit`, present only in this namespace, pins the node to it.
+- **A worker never takes the name it overrides.** Inside `pcabasis`,
+  `aggregate_fisher_information_matrices` *is* the rotation node, so
+  `_fisher_in_pca_basis` takes the raw `fisher_information_matrices` and
+  `data_groups` and aggregates them itself.
+- **Pin with `unrotated_fit` even when the worker does not use it.** All of the
+  Fisher worker's real inputs live in `fitcontext`, so without the pin its
+  result would overwrite the coefficient-basis matrices there. Pin with
+  `unrotated_fit`, not the rotated `fit`: that would make the Fisher depend on
+  the posterior samples, and fail for a fit stored without them.
+- **The worker is a private, unannotated module-level function** next to the
+  feature (`_fit_in_pca_basis`, `smefit/fit_result.py`;
+  `_fisher_in_pca_basis`, `smefit/fisher.py`), as for any `@explicit_node`
+  worker.
+- **A consumer annotating `fit: Fit` would fail under it**: the value is an
+  `ExplicitNode` when reportengine type-checks (see "Type annotations are
+  checked at runtime"). Report routines take `fit` unannotated.
+- **Refuse the namespaces it cannot work in, in the `produce_`.** It takes
+  `coefficients=None` only to raise a `ConfigError` when there is no likelihood
+  to take the PCA of; left to the graph, that failure is unreadable.
+- **Test it through reportengine**, with the consumer resolved in both
+  namespaces at once (`tests/test_fitcontext.py`): calling the worker directly
+  exercises none of the above.
 
 ## Coefficients, priors, external chi2
 
@@ -470,6 +582,14 @@ protection against misspelling it.
 - **External chi2 modules** must accept `coefficients=` and `rge_dict=` plus
   the runcard's extra keys, and expose `compute_chi2`, `num_data`,
   `param_names`. See `parse_external_chi2` and `smefit/external_chi2.py`.
+  `max_scale` is the one key smefit resolves before forwarding (the entry's,
+  else the global one, `null` exempting it) and passes only when a cut
+  applies, so a module with nothing to cut needs no such argument; a module
+  that can be cut takes `max_scale=None` and loads its data through
+  `smefitAPI.data`/`smefitAPI.theory` with the cut on its dataset entry, as
+  the Drell-Yan modules do, so datasets and modules share one cut rule
+  (`produce_scale_masks`) — do not reimplement it with the loader. A cut reaching a constructor without the argument raises
+  (`_accepts_max_scale`) — never silently leave a likelihood uncut.
 
 ## Keep it JAX-differentiable
 

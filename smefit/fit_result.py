@@ -25,6 +25,7 @@ numerical record and own the ``fit_results.json`` schemas on their own.
 """
 
 import copy
+import dataclasses
 import json
 import logging
 import pathlib
@@ -42,10 +43,12 @@ from rich.console import Console
 from rich.table import Table
 
 from smefit.credible_intervals import _INTERVAL_TYPES, Bounds
+from smefit.input_manifest import InputManifest
 from smefit.priors import build_dist
 from smefit.whitening import WhitenTransform
 
 if TYPE_CHECKING:
+    from smefit.pca import PCA
     from smefit.rge import RGECache
 
 log = logging.getLogger(__name__)
@@ -613,6 +616,12 @@ class FitResultGroup:
         return cls(results)
 
 
+# How a fit's 2D posterior contours can be drawn, the values of the
+# ``contours`` key of its ``fits`` entry: kernel density contours (the
+# default) or Gaussian ellipses from the samples' covariance.
+CONTOUR_STYLES = ("kde", "gaussian")
+
+
 @dataclass
 class Fit:
     """A fit that exists on disk: what it produced, and how it was run.
@@ -657,6 +666,12 @@ class Fit:
         to ``fit_name``. How the fit is presented in a given plot, not a
         property of the fit itself, so it comes from the runcard that loads the
         fit rather than from the fit directory.
+    contours : str
+        How this fit's 2D posterior contours are drawn, one of
+        :data:`CONTOUR_STYLES`: ``"kde"`` (the default) or ``"gaussian"``
+        ellipses, from the ``contours`` key of its ``fits`` entry.
+        Presentation, like :attr:`label`, so it comes from the runcard that
+        loads the fit.
     fit_runcard : dict
         The runcard the fit was run with, read from ``input/runcard.yaml``.
         :meth:`from_folder` requires it: a fit whose configuration is unknown
@@ -670,8 +685,14 @@ class Fit:
     fit_results: Union[FitResult, FitResultGroup]
     fit_name: str
     label: Optional[str] = None
+    contours: str = "kde"
     fit_runcard: Dict = field(default_factory=dict)
     path: Optional[pathlib.Path] = None
+    # (confidence_level, interval_type, coefficient) -> the pieces of its region,
+    # filled by confidence_bounds
+    _bounds_cache: Dict[Tuple[float, str, str], List[Tuple[float, float]]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __str__(self) -> str:
         """The fit's name — not cosmetic, it ends up in file names.
@@ -708,6 +729,21 @@ class Fit:
         that giving the key a property later changes nothing for them.
         """
         return self.fit_runcard.get(key, default)
+
+    @property
+    def fixed_coefficients(self) -> List[str]:
+        """The coefficients the fit held at a constant ``value``.
+
+        Their posterior samples are that constant repeated, unlike those of an
+        ``expr``-constrained coefficient, which carry a distribution derived
+        from the free ones.
+        """
+        coefficients = self.setting("coefficients") or {}
+        return [
+            name
+            for name, spec in coefficients.items()
+            if not spec.get("free", True) and spec.get("value") is not None
+        ]
 
     @property
     def use_quad(self) -> bool:
@@ -777,7 +813,7 @@ class Fit:
     # Rebuilding what the fit was computed from
     # ------------------------------------------------------------------
 
-    def rebuild_runcard(self) -> Dict:
+    def rebuild_runcard(self, allow_changed_inputs: bool = False) -> Dict:
         """The runcard to rebuild this fit's resources from, through the API.
 
         Anything the fit was computed from — its ``chi2``, ``eft_model``,
@@ -801,13 +837,57 @@ class Fit:
         into the dicts they are given. Rebuilding needs the fit's database (data, theory,
         external likelihood modules) present locally, under the prefix paths
         its runcard names.
+
+        Those inputs are checked against the fit's ``input/manifest.json``
+        (:class:`smefit.input_manifest.InputManifest`). An input file whose
+        content changed since the fit ran means the rebuilt likelihood is not
+        the fit's, so it raises unless ``allow_changed_inputs`` is set, in
+        which case it is only warned about. A missing input file and a
+        different smefit are always only warned about. A fit with no manifest
+        is not checked.
+
+        Raises
+        ------
+        ValueError
+            If an input file changed since the fit ran and
+            ``allow_changed_inputs`` is False.
         """
         runcard = copy.deepcopy(self.fit_runcard)
         rge_file = self._rge_matrix_file
         if runcard.get("rge") and rge_file is not None:
             log.info("Reusing the RGE matrix of '%s' from %s.", self.fit_name, rge_file)
             runcard["rge"]["rg_matrix"] = str(rge_file)
+        self._check_input_manifest(runcard, allow_changed_inputs)
         return runcard
+
+    def _check_input_manifest(
+        self, runcard: Mapping, allow_changed_inputs: bool
+    ) -> None:
+        """Check the input files *runcard* names against the fit's manifest."""
+        recorded = InputManifest.load(self.path) if self.path is not None else None
+        if recorded is None:
+            log.info(
+                "'%s' has no input manifest: a rebuild cannot be checked against "
+                "the inputs it ran with.",
+                self.fit_name,
+            )
+            return
+
+        changed, notes = recorded.differences(InputManifest.from_runcard(runcard))
+        lines = "\n  ".join(changed + notes)
+        if changed and not allow_changed_inputs:
+            raise ValueError(
+                f"Rebuilding '{self.fit_name}' would not reproduce the inputs it "
+                f"ran with:\n  {lines}\nRestore those files (the database commit "
+                "the fit ran with is in its input/manifest.json), or rerun the fit "
+                "on the current ones."
+            )
+        if lines:
+            log.warning(
+                "Rebuilding '%s' from inputs that differ from those it ran with:\n  %s",
+                self.fit_name,
+                lines,
+            )
 
     @cached_property
     def _fit_action(self) -> Dict:
@@ -827,8 +907,18 @@ class Fit:
     # What the fit constrained — derived from the posterior samples
     # ------------------------------------------------------------------
 
+    @property
+    def bounded_parameters(self) -> List[str]:
+        """The free coefficients :meth:`confidence_bounds` can bound: those
+        with posterior samples, in the fit's order."""
+        samples = self.fit_results.samples or {}
+        return [name for name in self.fit_results.free_parameters if name in samples]
+
     def confidence_bounds(
-        self, confidence_level: float, interval_type: str = "eti"
+        self,
+        confidence_level: float,
+        interval_type: str = "eti",
+        params: Optional[List[str]] = None,
     ) -> Dict[str, List[Tuple[float, float]]]:
         """The ``confidence_level`` percent bounds of every free coefficient.
 
@@ -841,6 +931,10 @@ class Fit:
             ``confidence_level`` percent of the posterior: ``"eti"``
             (equal-tailed), the default, or ``"hdi"`` (highest-density,
             see :func:`smefit.credible_intervals.highest_density_interval`).
+        params : list of str, optional
+            Bound only these coefficients, skipping the cost of the others —
+            an HDI is a KDE per coefficient. Names the fit does not bound are
+            ignored. Every coefficient by default.
 
         Returns
         -------
@@ -849,6 +943,12 @@ class Fit:
             ``[(low, high), ...]`` of the credible region, in increasing order.
             Multimodal fits can have several intervals for a single
             coefficient. Coefficients with no samples are left out.
+
+        Notes
+        -----
+        Cached per level, interval type and coefficient, so a report drawing
+        the same bounds in a plot, a comparison plot and a table computes each
+        once. The cache assumes the samples do not change after loading.
         """
         if not 1.0 <= confidence_level < 100.0:
             raise ValueError(
@@ -869,29 +969,102 @@ class Fit:
                 "has no bounds to report."
             )
 
-        prior_bounds = _prior_bounds(self.fit_results)
-        bounds = {}
-        for name in self.fit_results.free_parameters:
-            if name not in samples:
-                continue
-            values = np.asarray(samples[name], dtype=float)
-            bounds[name] = interval(values, confidence_level, prior_bounds.get(name))
-        return bounds
+        names = self.bounded_parameters
+        if params is not None:
+            wanted = set(params)
+            names = [name for name in names if name in wanted]
+        level = float(confidence_level)  # 95 and 95.0 share an entry
+        missing = [
+            name
+            for name in names
+            if (level, interval_type, name) not in self._bounds_cache
+        ]
+        if missing:
+            prior_bounds = _prior_bounds(self.fit_results)
+            for name in missing:
+                values = np.asarray(samples[name], dtype=float)
+                self._bounds_cache[(level, interval_type, name)] = interval(
+                    values, level, prior_bounds.get(name)
+                )
+        # a copy per call, so a caller editing the result cannot corrupt the cache
+        return {
+            name: list(self._bounds_cache[(level, interval_type, name)])
+            for name in names
+        }
+
+    def in_pca_basis(self, pca: "PCA") -> "Fit":
+        """This fit, with its posterior expressed in the principal components of *pca*.
+
+        Only the free coefficients are rotated; the samples of the
+        ``expr``-constrained ones are dropped, as they are not coordinates of
+        the space *pca* spans. The prior specs are dropped as well: a prior on
+        the coefficients bounds no single principal component, so none can cut
+        a PC interval. Everything describing how the fit was run, and its
+        likelihood numbers, are kept.
+
+        Parameters
+        ----------
+        pca : smefit.pca.PCA
+            Decomposition of a Fisher matrix over exactly this fit's free
+            coefficients, in any order.
+        """
+        result = self.fit_results
+        if isinstance(result, FitResultGroup):
+            raise ValueError(
+                f"Fit '{self.fit_name}' was run one coefficient at a time, so its "
+                "coefficients were never sampled together and there is no joint "
+                "posterior to rotate into the PCA basis."
+            )
+        if not result.samples:
+            raise ValueError(
+                f"The fit '{self.fit_name}' stored no posterior samples, so it has "
+                "no posterior to rotate into the PCA basis."
+            )
+        if set(pca.coeff_names) != set(result.free_parameters):
+            raise ValueError(
+                f"The PCA is over {sorted(pca.coeff_names)}, but the free "
+                f"coefficients of '{self.fit_name}' are "
+                f"{sorted(result.free_parameters)}: the posterior can only be "
+                "rotated by a PCA of the same coefficients."
+            )
+
+        # The PCA matches coefficients by name, so their order here is free.
+        posterior = pca.rotate_points(
+            pd.DataFrame(
+                {name: np.asarray(result.samples[name]) for name in pca.coeff_names}
+            )
+        )
+        best = pca.rotate_points(pd.DataFrame([result.best_fit_point])).iloc[0]
+
+        pca_result = FitResult(
+            free_parameters=pca.component_names,
+            best_fit_point={name: float(value) for name, value in best.items()},
+            max_loglikelihood=result.max_loglikelihood,
+            num_data=result.num_data,
+            logz=result.logz,
+            samples={
+                name: jnp.asarray(column.to_numpy())
+                for name, column in posterior.items()
+            },
+        )
+        return dataclasses.replace(self, fit_results=pca_result)
 
     # ------------------------------------------------------------------
     # I/O
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_folder(cls, path, label: Optional[str] = None) -> "Fit":
+    def from_folder(
+        cls, path, label: Optional[str] = None, contours: str = "kde"
+    ) -> "Fit":
         """Load a Fit from a fit directory.
 
         The posterior samples are read from ``fit_results.json``
         and how the fit was run from ``input/runcard.yaml``.
 
-        ``label`` is how the caller chooses to present the fit; the directory
-        knows nothing about it, so it is the metadata passed in rather than
-        read back.
+        ``label`` and ``contours`` are how the caller chooses to present the
+        fit; the directory knows nothing about them, so they are the metadata
+        passed in rather than read back.
 
         Raises
         ------
@@ -942,6 +1115,25 @@ class Fit:
             # The directory name is the identity users refer to in runcards.
             fit_name=path.name,
             label=label,
+            contours=contours,
             fit_runcard=fit_runcard,
             path=path,
         )
+
+
+def _fit_in_pca_basis(unrotated_fit, pca) -> Fit:
+    """The ``fit`` of the ``pcabasis`` namespace: ``unrotated_fit`` rotated by
+    ``pca``.
+
+    The worker ``smefitConfig.produce_pcabasis`` hands to reportengine, which
+    resolves its parameters as resources: hence the fit read under another
+    name, and no annotations, which reportengine would check at runtime.
+
+    Parameters
+    ----------
+    unrotated_fit : Fit
+        The fit as loaded, in the basis of its coefficients.
+    pca : smefit.pca.PCA
+        A PCA over exactly its free coefficients.
+    """
+    return unrotated_fit.in_pca_basis(pca)

@@ -110,7 +110,7 @@ FIT_TYPE_MAP = [
     (
         "Report (Fisher information, tables, plots)",
         "report",
-        "template_text + optimizer_settings/gradient_descent_settings (Fisher needs gd_best_fit)",
+        "template_text + optimizer_settings/gradient_descent_settings (Fisher needs best_fit_point, i.e. gd_best_fit)",
     ),
 ]
 
@@ -253,9 +253,13 @@ def collect_config_surface():
         # An @element_of parser is written in the singular (parse_fit) while the
         # runcard key is the plural it generates (fits). The generated method
         # has no source-level def, so it is skipped above and this is the only
-        # place the key can come from.
+        # place the key can come from. The singular is a runcard key too (a
+        # provider taking `fit` reads a top-level `fit:`), parsed by the same
+        # method, so it is kept as the entry's `element`.
+        plural = getattr(method, "_element_of", None)
         entry = {
-            "key": getattr(method, "_element_of", None) or name.split("_", 1)[1],
+            "key": plural or name.split("_", 1)[1],
+            "element": name.split("_", 1)[1] if plural else None,
             "doc": doc,
             "known_keys": _extract_known_keys(fn_ast),
             "defaults": _extract_get_defaults(fn_ast),
@@ -265,6 +269,8 @@ def collect_config_surface():
         if name.startswith("parse_"):
             parse_entries.append(entry)
             parse_keys.add(entry["key"])
+            if entry["element"]:
+                parse_keys.add(entry["element"])
         else:
             sig = inspect.signature(method)
             entry["params"] = [
@@ -397,7 +403,10 @@ def collect_priors():
 
 
 def _render_settings_block(entry):
-    lines = [f"### `{entry['key']}`", ""]
+    heading = f"`{entry['key']}`"
+    if entry["element"]:
+        heading += f" / `{entry['element']}`"
+    lines = [f"### {heading}", ""]
     if entry["doc"]:
         lines += [entry["doc"], ""]
     if entry["known_keys"]:
@@ -495,7 +504,10 @@ def render_runcard_keys_md(surface, paths_info, coeff_keys):
         "Notes:",
         "",
         "- `datasets` is a list of entries `{name, order, theory_cov (optional, default",
-        "  'current'), group (optional, for report/Fisher aggregation)}`.",
+        "  'current'), stat_unc / syst_unc (optional, 'current' or 'zero'), group",
+        "  (optional, for report/Fisher aggregation), max_scale (optional, GeV: drops",
+        "  the points whose theory-file scale is above it; overrides the global",
+        "  `max_scale` for that dataset, `null` exempts it)}`.",
         "",
         "## reportengine keys",
         "",
@@ -628,6 +640,7 @@ def collect_provider_arg_keys(action_modules, surface):
     """
     resources = (
         {e["key"] for e in surface["parse"]}
+        | {e["element"] for e in surface["parse"] if e["element"]}
         | {e["key"] for e in surface["produce"]}
         | set(surface["raw"])
         | {"output_path"}
@@ -701,10 +714,15 @@ def build_runcard_keys_json(surface, priors, paths_info, action_modules, coeff_k
     """Machine-readable key list consumed by validate_runcard.py."""
     settings_blocks = {}
     for entry in surface["parse"]:
-        settings_blocks[entry["key"]] = {
+        block = {
             "known_keys": entry["known_keys"],
             "defaults": entry["defaults"],
         }
+        settings_blocks[entry["key"]] = block
+        # The singular of an @element_of key takes one entry of the plural's
+        # list, so a dict-form `fit:` has the sub-keys of a `fits:` entry.
+        if entry["element"]:
+            settings_blocks[entry["element"]] = block
     provider_args = collect_provider_arg_keys(action_modules, surface)
     top_level = sorted(
         set(surface["raw"])
@@ -721,7 +739,15 @@ def build_runcard_keys_json(surface, priors, paths_info, action_modules, coeff_k
         "derived_keys": sorted(e["key"] for e in surface["produce"]),
         "prior_dists": priors,
         "coefficient_keys": [f["name"] for f in coeff_keys],
-        "dataset_entry_keys": ["name", "order", "theory_cov", "group"],
+        "dataset_entry_keys": [
+            "name",
+            "order",
+            "theory_cov",
+            "stat_unc",
+            "syst_unc",
+            "group",
+            "max_scale",
+        ],
         "path_prefixes": paths_info["standard_prefixes"],
         "paths_config": paths_info["config_file"],
         "provider_arg_keys": provider_args,

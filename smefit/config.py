@@ -13,7 +13,12 @@ from typing import Any
 import jax.numpy as jnp
 import numpy as np
 import optax
-from reportengine.configparser import ConfigError, element_of, explicit_node
+from reportengine.configparser import (
+    ConfigError,
+    ExplicitNode,
+    element_of,
+    explicit_node,
+)
 from reportengine.namespaces import NSList
 from reportengine.report import Config
 
@@ -27,10 +32,11 @@ from smefit.chi2 import Chi2, build_chi2, build_datasets_chi2
 from smefit.core import Coefficient, CoefficientGroup, DataGroup, TheoryGroup
 from smefit.credible_intervals import _INTERVAL_TYPES
 from smefit.external_chi2 import load_external_chi2
-from smefit.fit_result import Fit
+from smefit.fisher import _fisher_in_pca_basis
+from smefit.fit_result import CONTOUR_STYLES, Fit, _fit_in_pca_basis
 from smefit.latex_labels import make_latex_label
-from smefit.loader import load_dataset, load_theory
-from smefit.model import EFTModel, FitModel
+from smefit.loader import load_dataset, load_scales, load_theory
+from smefit.model import EFTModel
 from smefit.paths import resolve_fit_dir, resolve_path
 from smefit.priors import JointPrior, Prior
 from smefit.projections import Projection
@@ -46,6 +52,23 @@ from smefit.whitening import (
 )
 
 log = logging.getLogger(__name__)
+
+# The runcard keys saying what a fit was fitted on, as opposed to how it was
+# fitted (optimizer, sampler, whitening) or reported: what produce_fitcontext
+# takes over from a fit.
+_FIT_SETUP_KEYS = (
+    "data_path",
+    "theory_path",
+    "datasets",
+    "max_scale",
+    "coefficients",
+    "external_chi2",
+    "rge",
+    "use_quad",
+    "use_t0",
+    "use_theory_covmat",
+    "bayesian_update",
+)
 
 
 class smefitConfig(Config):
@@ -83,28 +106,118 @@ class smefitConfig(Config):
         log.info(f"Using theory path: {theory_path}")
         return theory_path
 
-    def produce_data(self, datasets, data_path):
-        """Produce data group object."""
-        if hasattr(self, "_cached_data_group"):
-            return self._cached_data_group
+    def _cached(self, resource, key, build, by_identity=()):
+        """``build()``, computed once per ``resource`` and ``key``.
 
-        parsed_datasets = []
+        The heavy inputs of a likelihood (data, theory, covariance, RGE matrix)
+        are built once however many namespaces ask for them. The key is what
+        they are built from, so that each fit of ``fits::fitcontext`` still gets
+        its own: one value per resource would hand the first fit's to all.
+
+        Inputs too heavy to key on by value (a ``DataGroup``, a ``TheoryGroup``)
+        go in ``by_identity`` instead: they are keyed on their ``id`` and kept
+        alive by the entry, since an ``id`` is only unique while its object
+        lives and a freed one may be handed to a new object.
+        """
+        cache = self.__dict__.setdefault("_resource_cache", {})
+        full_key = (resource, key, tuple(id(obj) for obj in by_identity))
+        if full_key not in cache:
+            cache[full_key] = (build(), tuple(by_identity))
+        return cache[full_key][0]
+
+    def parse_max_scale(self, max_scale: int | float | None):
+        """The cut (GeV) on the scale of the data points; see
+        :meth:`produce_scale_masks`.
+
+        Also parses the key on a ``datasets`` entry, where ``null`` exempts the
+        dataset: reportengine resolves every key of an entry against the config.
+        """
+        if max_scale is not None and max_scale <= 0:
+            raise ConfigError(f"max_scale must be positive, got {max_scale!r}.")
+        return max_scale
+
+    def produce_scale_masks(self, datasets, theory_path=None, max_scale=None):
+        """Per dataset under a cut, the mask of the points whose theory-file
+        ``scales`` entry is at or below it.
+
+        A dataset's cut is its entry's ``max_scale`` if present (``null``: no
+        cut), else the global one. Uncut datasets are left out, so with no cut
+        no theory file is read and ``theory_path`` may be absent. ``data`` and
+        ``theory`` both take it, so the two lose the same points. A cut emptying
+        a dataset raises rather than drop it.
+        """
+        cuts = {}
         for ds in datasets:
-            dataset = load_dataset(data_path, ds)
-            parsed_datasets.append(dataset)
+            cut = ds["max_scale"] if "max_scale" in ds else max_scale
+            if cut is not None:
+                cuts[ds["name"]] = cut
+        if cuts and theory_path is None:
+            raise ConfigError(
+                "max_scale cuts on the scales of the theory files, so it "
+                "requires theory_path."
+            )
+        # cached even when empty: data and theory are cached on its identity
+        return self._cached(
+            "scale_masks",
+            (str(theory_path), tuple(sorted(cuts.items()))),
+            lambda: self._build_scale_masks(theory_path, cuts),
+        )
 
-        self._cached_data_group = DataGroup(parsed_datasets)
-        return self._cached_data_group
+    @staticmethod
+    def _build_scale_masks(theory_path, cuts):
+        """The worker of :meth:`produce_scale_masks`."""
+        masks = {}
+        emptied = []
+        for name, cut in cuts.items():
+            scales = load_scales(theory_path, name)
+            keep = scales <= cut
+            if not keep.any():
+                emptied.append(f"{name} (scales {scales.min():g}-{scales.max():g})")
+            log.info(
+                "max_scale %g GeV keeps %d of %d points of %s.",
+                cut,
+                keep.sum(),
+                keep.size,
+                name,
+            )
+            masks[name] = keep
+        if emptied:
+            raise ConfigError(
+                "max_scale removes every data point of: "
+                + ", ".join(emptied)
+                + ". Drop these datasets from the runcard, or exempt them "
+                "with max_scale: null on their entry."
+            )
+        return masks
 
-    def produce_data_groups(self, datasets):
-        """Build data_groups from inline group: keys on each dataset entry."""
+    def produce_data(self, datasets, data_path, scale_masks):
+        """Produce data group object, cut to ``scale_masks``."""
+        return self._cached(
+            "data",
+            (str(data_path), repr(datasets)),
+            lambda: DataGroup(
+                [
+                    load_dataset(data_path, ds, keep=scale_masks.get(ds["name"]))
+                    for ds in datasets
+                ]
+            ),
+            by_identity=(scale_masks,),
+        )
+
+    def produce_data_groups(self, datasets=None, external_chi2=None):
+        """Build data_groups from inline group: keys on datasets and external chi2s.
+
+        Both keys are optional, as a runcard may have only one of them.
+        """
         groups: dict = {}
-        for ds in datasets:
+        for ds in datasets or []:
             group = ds.get("group")
             if group is not None:
                 groups.setdefault(group, []).append(ds["name"])
-        for name, group in getattr(self, "_ext_chi2_groups", {}).items():
-            groups.setdefault(group, []).append(name)
+        for name, entry in (external_chi2 or {}).items():
+            group = entry.get("group")
+            if group is not None:
+                groups.setdefault(group, []).append(name)
         return groups if groups else None
 
     def parse_latex_labels(self, latex_labels):
@@ -210,15 +323,28 @@ class smefitConfig(Config):
         optional: under the `smefit` API there is no output folder (it is a
         reportengine environment attribute, supplied by the CLI's ``-o`` flag)
         and the matrix is simply not cached.
+
+        The write is outside :meth:`_cached`, so that every request with an
+        output folder writes, not just the one that happened to build it.
         """
         if rge is None:
             return None
 
-        if hasattr(self, "_cached_rge_matrix"):
-            return self._cached_rge_matrix
-
         coeff_list = sorted(coefficients.names)
+        rge_matrix = self._cached(
+            "rge_matrix",
+            (repr(rge), tuple(coeff_list)),
+            lambda: self._build_rge_matrix(rge, coeff_list, theory),
+            by_identity=(theory,),
+        )
+        # Write RGE matrix to disk for future reuse
+        if output_path is not None:
+            rge_matrix.write(output_path)
+        return rge_matrix
 
+    @staticmethod
+    def _build_rge_matrix(rge, coeff_list, theory):
+        """The worker of :meth:`produce_rge_matrix`."""
         rge_matrix = build_rge_matrix(
             rge_dict=rge,
             coeff_list=coeff_list,
@@ -229,38 +355,35 @@ class smefitConfig(Config):
             rge_matrix.stacked_mats.shape,
             rge_matrix.obs_operators,
         )
-        # Write RGE matrix to disk for future reuse
-        if output_path is not None:
-            rge_matrix.write(output_path)
-        self._cached_rge_matrix = rge_matrix
         return rge_matrix
 
-    def produce_theory(self, datasets, theory_path):
-        """Produce theory group object."""
-        if hasattr(self, "_cached_theory_group"):
-            return self._cached_theory_group
-
-        parsed_theories = [load_theory(theory_path, ds) for ds in datasets]
-
-        self._cached_theory_group = TheoryGroup(parsed_theories)
-        return self._cached_theory_group
+    def produce_theory(self, datasets, theory_path, scale_masks):
+        """Produce theory group object, cut to ``scale_masks``."""
+        return self._cached(
+            "theory",
+            (str(theory_path), repr(datasets)),
+            lambda: TheoryGroup(
+                [
+                    load_theory(theory_path, ds, keep=scale_masks.get(ds["name"]))
+                    for ds in datasets
+                ]
+            ),
+            by_identity=(scale_masks,),
+        )
 
     def produce_fit_covmat(self, data, theory, use_t0=False, use_theory_covmat=False):
         """Produce the covariance matrix to be used in the fit."""
-        if hasattr(self, "_cached_fit_covmat"):
-            return self._cached_fit_covmat
+        return self._cached(
+            "fit_covmat",
+            (use_t0, use_theory_covmat),
+            lambda: self._build_fit_covmat(data, theory, use_t0, use_theory_covmat),
+            by_identity=(data, theory),
+        )
 
-        if data.names != theory.names:
-            raise ValueError(
-                f"DataGroup and TheoryGroup contain different datasets.\n"
-                f"  data:   {data.names}\n"
-                f"  theory: {theory.names}"
-            )
-        if data.num_data != theory.n_data:
-            raise ValueError(
-                f"DataGroup and TheoryGroup have different total number of data points: "
-                f"{data.num_data} vs {theory.n_data}"
-            )
+    @staticmethod
+    def _build_fit_covmat(data, theory, use_t0, use_theory_covmat):
+        """The worker of :meth:`produce_fit_covmat`."""
+        data.check_matches(theory)
         if use_t0:
             log.info("Using t0 covariance matrix.")
             # build t0 covmat using theory predictions
@@ -288,8 +411,6 @@ class smefitConfig(Config):
                 "The covariance matrix block is singular for the following "
                 f"dataset(s): {', '.join(singular_datasets)}."
             )
-
-        self._cached_fit_covmat = covmat
 
         return covmat
 
@@ -361,14 +482,7 @@ class smefitConfig(Config):
         log.info("Whitening: centering on the coefficients' baseline point.")
         return _whitening_baseline_shift
 
-    def produce_eft_model(
-        self,
-        theory,
-        coefficients,
-        rge_matrix,
-        use_quad=False,
-        use_theory_covmat=False,
-    ):
+    def produce_eft_model(self, theory, coefficients, rge_matrix, use_quad=False):
         """Produce EFT model mapping coefficients to theory predictions.
 
         ``rge_matrix`` is deliberately required: giving it a ``None`` default
@@ -376,40 +490,7 @@ class smefitConfig(Config):
         ``KeyError`` and substitutes the default) and hand back a model with no
         RGE running, silently.
         """
-        return EFTModel(
-            theory,
-            coefficients,
-            use_quad,
-            rge_matrix,
-            use_theory_covmat=use_theory_covmat,
-        )
-
-    def produce_fit_model(self, fit, datasets):
-        """The model ``fit`` was run with, to draw predictions at its posterior.
-
-        Rebuilt from :meth:`~smefit.fit_result.Fit.rebuild_runcard`, as the
-        Bayesian update rebuilds a previous fit's chi2: ``use_quad``, ``rge``
-        (with the fit's own RGE matrices), ``use_t0``, ``use_theory_covmat``
-        and the coefficients are the fit's, whatever this runcard says.
-
-        It covers only the datasets listed under ``datasets``, in that order
-        and exactly as listed (``order``, ``theory_cov``), whether or not the
-        fit included them, read from the fit's ``data_path`` and
-        ``theory_path``.
-        """
-        # local import: smefit.api imports this module
-        from smefit.api import smefitAPI
-
-        runcard = fit.rebuild_runcard()
-        runcard["datasets"] = datasets
-
-        data = smefitAPI.data(**runcard)
-        eft_model = smefitAPI.eft_model(**runcard)
-        return FitModel(
-            data=data,
-            eft_model=eft_model,
-            fit_covmat=smefitAPI.fit_covmat(**runcard),
-        )
+        return EFTModel(theory, coefficients, use_quad, rge_matrix)
 
     def parse_external_chi2(self, external_chi2):
         """Parse the `external_chi2:` mapping of custom likelihood modules.
@@ -420,27 +501,31 @@ class smefitConfig(Config):
         class constructor, which must also accept `coefficients=` and
         `rge_dict=` and expose `compute_chi2`, `num_data` and `param_names`.
 
-        `group` is the one exception: it is stripped here and kept aside for
-        report/Fisher aggregation rather than forwarded.
+        `group` is the one exception: it is read by `data_groups` for the
+        report/Fisher aggregation, and `load_external_chi2` does not forward it.
+        `max_scale` is forwarded resolved against the global one; see
+        `load_external_chi2`.
 
         A runcard may define `external_chi2` with no `datasets:` at all, in
         which case the fit runs on the external likelihoods alone.
         """
-        self._ext_chi2_groups = {}
         cleaned = {}
         for name, cfg in external_chi2.items():
-            group = cfg.get("group")
-            if group is not None:
-                self._ext_chi2_groups[name] = group
-            entry = {k: v for k, v in cfg.items() if k != "group"}
+            entry = dict(cfg)
             if "path" in entry:
                 entry["path"] = resolve_path(entry["path"])
+            if "max_scale" in entry:
+                entry["max_scale"] = self.parse_max_scale(entry["max_scale"])
             cleaned[name] = entry
         return cleaned
 
-    def produce_ext_chi2_func(self, coefficients, external_chi2, rge=None):
+    def produce_ext_chi2_func(
+        self, coefficients, external_chi2, rge=None, max_scale=None
+    ):
         """Load and wrap external chi2 modules into Chi2 objects."""
-        return load_external_chi2(external_chi2, coefficients, rge_dict=rge)
+        return load_external_chi2(
+            external_chi2, coefficients, rge_dict=rge, max_scale=max_scale
+        )
 
     def _build_chi2_impl(
         self,
@@ -958,10 +1043,24 @@ class smefitConfig(Config):
         data,
         theory,
         pseudodata_settings,
+        scale_masks,
         use_theory_covmat=False,
         eft_model=None,
     ):
-        """Produce a pseudodata DataGroup via projections."""
+        """Produce a pseudodata DataGroup via projections.
+
+        Pseudodata is generated on every point: a ``max_scale`` cut is refused
+        here, and belongs in the fits that use it.
+        """
+        if scale_masks:
+            raise ConfigError(
+                "Pseudodata is generated uncut: remove max_scale from this "
+                "runcard and apply it in the fits that use the pseudodata. Cut "
+                f"here: {', '.join(sorted(scale_masks))}."
+            )
+        # the projection slices the theory by data offsets, so a size
+        # mismatch would silently pair points with the wrong predictions
+        data.check_matches(theory)
         return Projection(
             data=data,
             theory=theory,
@@ -988,6 +1087,8 @@ class smefitConfig(Config):
             - name: my_fit                     # mandatory, the fit directory name
               path: smefit_results/fits        # optional, where to look for it
               label: '$\\mathrm{My\\ fit}$'      # optional, the legend label
+              contours: gaussian               # optional, kde (default) or
+                                               # gaussian, in contour plots
 
         Without ``path`` the fit is looked up in ``smefit_results/fits/`` and
         downloaded from the server if it is not there yet. ``path`` is resolved
@@ -996,13 +1097,16 @@ class smefitConfig(Config):
         The name is how the fit is referred to everywhere downstream: it is the
         key of the per-fit plot settings, and the legend label when no ``label``
         is given. A ``label`` is passed to matplotlib verbatim, so it can be raw
-        LaTeX (quote it in YAML to keep the backslashes).
+        LaTeX (quote it in YAML to keep the backslashes). ``contours`` is how
+        the fit's 2D posterior contours are drawn: ``kde``, kernel density
+        contours, or ``gaussian``, ellipses from the samples' covariance, only
+        faithful for a Gaussian posterior.
         """
         entry = {"name": fit} if isinstance(fit, str) else dict(fit)
         if "name" not in entry:
             raise ConfigError(f"Each fits entry requires a 'name': {entry}")
 
-        known_keys = {"name", "path", "label"}
+        known_keys = {"name", "path", "label", "contours"}
         for k in set(entry.keys()) - known_keys:
             log.warning("Unknown key '%s' in fits entry.", k)
 
@@ -1013,19 +1117,116 @@ class smefitConfig(Config):
                 f"got {label!r}."
             )
 
+        contours = entry.get("contours", "kde")
+        if contours not in CONTOUR_STYLES:
+            raise ConfigError(
+                f"The 'contours' of fit '{entry['name']}' must be one of "
+                f"{', '.join(CONTOUR_STYLES)}, got {contours!r}."
+            )
+
         try:
             path = resolve_fit_dir(entry["name"], entry.get("path"))
         except (FileNotFoundError, ValueError) as e:
             raise ConfigError(str(e)) from e
 
         try:
-            # A label is how the runcard chooses to present the fit, not
-            # something the fit directory knows about.
-            return Fit.from_folder(path, label=label)
+            # A label and a contour style are how the runcard chooses to
+            # present the fit, not something the fit directory knows about.
+            return Fit.from_folder(path, label=label, contours=contours)
         except (KeyError, OSError, ValueError) as e:
             raise ConfigError(
                 f"Could not load fit '{entry['name']}' from {path}: {e}"
             ) from e
+
+    def produce_fitcontext(self, fit):
+        """The setup of a fit already run, as a namespace: ``fits::fitcontext``.
+
+        Under it, any node reads the fit's own setup keys — datasets,
+        coefficients, paths, covariance flags, RGE, external likelihoods — in
+        place of the runcard's, so it rebuilds whatever it needs (``chi2``,
+        ``datasets_chi2``, ``data_groups``, ``dataset_info``, …) exactly as the
+        fit was run, with no code of its own for fits.
+
+        The keys are taken from :meth:`Fit.rebuild_runcard` and parsed here, by a
+        config of their own sharing this run's environment: values found in a
+        namespace are not parsed again. Only the setup keys are taken, so the
+        runcard keeps the choices of the report itself (``params_to_plot``,
+        ``pca_settings``, …). A setup key the fit does not have is refused when
+        the runcard sets one, as the runcard's would otherwise stand in for it.
+        """
+        if fit.individual_fit:
+            raise ConfigError(
+                f"Cannot rebuild the context of '{fit.fit_name}': it is a set of "
+                "individual fits, whose best-fit values are not a joint point of "
+                "the likelihood."
+            )
+        if fit.setting("bayesian_update") is not None:
+            log.warning(
+                "'%s' is a Bayesian update: the likelihood rebuilt from it covers "
+                "only the data of this update, not the previous fit it used as a "
+                "prior.",
+                fit.fit_name,
+            )
+
+        runcard = fit.rebuild_runcard()
+        setup = {key: runcard[key] for key in _FIT_SETUP_KEYS if key in runcard}
+        missing = [key for key in _FIT_SETUP_KEYS if key not in setup]
+        overridden = [key for key in missing if key in self.input_params]
+        if overridden:
+            raise ConfigError(
+                f"Fit '{fit.fit_name}' has no {', '.join(overridden)} of its own, "
+                "so under 'fitcontext' the runcard's would be used in its place. "
+                "Remove them from the runcard."
+            )
+
+        context = dict(
+            type(self)(setup, environment=self.environment).process_all_params()
+        )
+        best_fit_point = fit.fit_results.best_fit_point
+        # stands in for the gradient descent of the nodes evaluated at a best fit
+        context["best_fit_point"] = jnp.array(
+            [best_fit_point[name] for name in context["coefficients"].free_names]
+        )
+        return context
+
+    def produce_pcabasis(self, fit, coefficients=None):
+        """A fit in the basis of its principal components, as a namespace.
+
+        Under ``fits::fitcontext::pcabasis`` every node takes as ``fit`` the fit
+        rotated by :meth:`Fit.in_pca_basis`, so the routines reading a fit's
+        posterior report on its principal components unchanged. In that basis
+        ``params_to_plot`` must name components (``PC1``, ...).
+
+        The per-source Fisher matrices are rotated too
+        (:func:`smefit.fisher._fisher_in_pca_basis`), so the Fisher and global
+        information routines say which sources fix each component. When no
+        systematic is shared across datasets the per-source matrices add up to
+        a diagonal one in this basis, and the normalised Fisher diagonals and
+        the global information shares coincide.
+
+        ``pca`` is only computed when the graph runs, so ``fit`` is handed over
+        as an ``ExplicitNode`` whose result replaces it here. Its worker reads
+        the unrotated fit from this namespace (``unrotated_fit``) on purpose:
+        reportengine stores a result at the outermost namespace holding all of
+        the node's inputs, which with ``pca`` alone would be ``fitcontext``.
+        The Fisher worker takes ``unrotated_fit`` for the same reason, and
+        reads the raw ``fisher_information_matrices``, since the aggregate is
+        itself here.
+
+        ``coefficients`` is taken only to refuse a namespace with no likelihood
+        to take the PCA of, as ``fits::pcabasis`` is in a runcard of fits alone.
+        """
+        if coefficients is None:
+            raise ConfigError(
+                f"'pcabasis' rotates '{fit.fit_name}' by the PCA of a likelihood, "
+                "and this runcard defines none here. Use it under the fit's own: "
+                "'fits::fitcontext::pcabasis'."
+            )
+        return {
+            "unrotated_fit": fit,
+            "fit": ExplicitNode(_fit_in_pca_basis),
+            "aggregate_fisher_information_matrices": ExplicitNode(_fisher_in_pca_basis),
+        }
 
     def parse_interval_types(self, interval_types: str | list) -> list:
         """The credible intervals a report's bounds quote.
@@ -1073,10 +1274,12 @@ class smefitConfig(Config):
         return EFTModel(theory, individual_coefficients, use_quad, rge_matrix)
 
     def produce_individual_ext_chi2_func(
-        self, individual_coefficients, external_chi2, rge=None
+        self, individual_coefficients, external_chi2, rge=None, max_scale=None
     ):
         """Load and wrap external chi2 modules for a single-free-parameter individual fit."""
-        return load_external_chi2(external_chi2, individual_coefficients, rge_dict=rge)
+        return load_external_chi2(
+            external_chi2, individual_coefficients, rge_dict=rge, max_scale=max_scale
+        )
 
     def produce_individual_chi2(
         self,
@@ -1150,7 +1353,12 @@ class smefitConfig(Config):
         return EFTModel(theory, coefficients, use_quad, individual_mass_rge_matrix)
 
     def produce_individual_mass_ext_chi2_func(
-        self, coefficients, external_chi2, individual_mass_scale, rge=None
+        self,
+        coefficients,
+        external_chi2,
+        individual_mass_scale,
+        rge=None,
+        max_scale=None,
     ):
         """Load external chi2 for a single mass scan point with init_scale overridden.
 
@@ -1161,7 +1369,9 @@ class smefitConfig(Config):
         if rge_dict is not None:
             # 1e3 converts the scan point from TeV to GeV
             rge_dict["init_scale"] = 1e3 * float(individual_mass_scale)
-        return load_external_chi2(external_chi2, coefficients, rge_dict=rge_dict)
+        return load_external_chi2(
+            external_chi2, coefficients, rge_dict=rge_dict, max_scale=max_scale
+        )
 
     def produce_individual_mass_chi2(
         self,

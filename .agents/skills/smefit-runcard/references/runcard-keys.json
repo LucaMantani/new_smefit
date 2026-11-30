@@ -15,7 +15,10 @@
     "name",
     "order",
     "theory_cov",
-    "group"
+    "stat_unc",
+    "syst_unc",
+    "group",
+    "max_scale"
   ],
   "derived_keys": [
     "chi2",
@@ -25,7 +28,7 @@
     "eft_model",
     "ext_chi2_func",
     "fit_covmat",
-    "fit_model",
+    "fitcontext",
     "individual_chi2",
     "individual_coefficients",
     "individual_eft_model",
@@ -40,17 +43,28 @@
     "init_scale",
     "latex_label",
     "optimizer",
+    "pcabasis",
     "prior",
     "pseudodata",
     "rge_matrix",
+    "scale_masks",
     "theory",
     "whitening_transformation"
   ],
   "fit_reading_actions": [
     "coefficient_bounds_comparison_table",
     "coefficient_bounds_table",
-    "plot_data_theory_comparison",
+    "data_groups_chi2_comparison_table",
+    "datasets_chi2_comparison_table",
+    "plot_coefficient_bounds",
+    "plot_coefficient_bounds_comparison",
+    "plot_mass_reach",
+    "plot_mass_reach_comparison",
+    "plot_posterior_contours",
+    "plot_posterior_contours_comparison",
     "plot_posterior_correlations",
+    "plot_posterior_histograms",
+    "plot_posterior_histograms_comparison",
     "report"
   ],
   "path_prefixes": [
@@ -82,14 +96,27 @@
     "dataset_table_caption",
     "dataset_table_label",
     "fetch_bibtex",
+    "hatch",
+    "lin_thr",
+    "n_bins",
+    "n_cols",
     "n_eval",
     "n_samples",
     "n_steps",
     "params_to_plot",
+    "rescale_bounds",
     "round_val",
     "seed",
+    "shared_bins",
+    "show_baseline_chi2",
     "tol",
-    "value_fmt"
+    "value_fmt",
+    "x_log",
+    "x_max",
+    "x_min",
+    "y_log",
+    "y_max",
+    "y_min"
   ],
   "raw_keys": {
     "datasets": {
@@ -97,15 +124,9 @@
       "used_by": [
         "data",
         "data_groups",
-        "fit_model",
         "prior",
+        "scale_masks",
         "theory"
-      ]
-    },
-    "fit": {
-      "default": null,
-      "used_by": [
-        "fit_model"
       ]
     },
     "use_quad": {
@@ -125,7 +146,6 @@
     "use_theory_covmat": {
       "default": "False",
       "used_by": [
-        "eft_model",
         "fit_covmat",
         "pseudodata"
       ]
@@ -188,17 +208,30 @@
       "known_keys": null
     },
     "external_chi2": {
-      "defaults": {
-        "group": "(no default)"
-      },
+      "defaults": {},
       "known_keys": null
     },
-    "fits": {
+    "fit": {
       "defaults": {
+        "contours": "'kde'",
         "label": "(no default)",
         "path": "(no default)"
       },
       "known_keys": [
+        "contours",
+        "label",
+        "name",
+        "path"
+      ]
+    },
+    "fits": {
+      "defaults": {
+        "contours": "'kde'",
+        "label": "(no default)",
+        "path": "(no default)"
+      },
+      "known_keys": [
+        "contours",
         "label",
         "name",
         "path"
@@ -231,6 +264,10 @@
       "known_keys": null
     },
     "latex_labels": {
+      "defaults": {},
+      "known_keys": null
+    },
+    "max_scale": {
       "defaults": {},
       "known_keys": null
     },
@@ -339,10 +376,15 @@
     "fit",
     "fits",
     "gradient_descent_settings",
+    "hatch",
     "hessian_settings",
     "interval_types",
     "latex_labels",
+    "lin_thr",
+    "max_scale",
     "meta",
+    "n_bins",
+    "n_cols",
     "n_eval",
     "n_samples",
     "n_steps",
@@ -350,9 +392,12 @@
     "params_to_plot",
     "pca_settings",
     "pseudodata_settings",
+    "rescale_bounds",
     "rge",
     "round_val",
     "seed",
+    "shared_bins",
+    "show_baseline_chi2",
     "template_text",
     "theory_path",
     "tol",
@@ -361,6 +406,12 @@
     "use_t0",
     "use_theory_covmat",
     "value_fmt",
-    "whitening"
+    "whitening",
+    "x_log",
+    "x_max",
+    "x_min",
+    "y_log",
+    "y_max",
+    "y_min"
   ]
 }

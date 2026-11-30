@@ -18,6 +18,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILLS = REPO_ROOT / ".agents" / "skills"
 VALIDATOR = SKILLS / "smefit-runcard" / "scripts" / "validate_runcard.py"
+KEYS_JSON = SKILLS / "smefit-runcard" / "references" / "runcard-keys.json"
 SMEFIT_DB = SKILLS / "smefit-datasets" / "scripts" / "smefit_db.py"
 FIXTURES = Path(__file__).parent / "fixtures"
 TEMPLATES = sorted((REPO_ROOT / "template_runcards").glob("*.yaml"))
@@ -441,9 +442,181 @@ def test_unknown_theory_cov_is_rejected(tmp_path):
     assert "theory_cov 'aggressive' not in theory file" in out
 
 
+def test_max_scale_is_a_known_key_in_both_forms(tmp_path):
+    """The global key and the dataset-entry key, with the fixture's points
+    (all at 100 GeV) kept by the cut."""
+    code, out = validate(
+        tmp_path,
+        max_scale=500.0,
+        datasets=[{"name": "TESTDATA", "order": "NLO", "max_scale": 200}],
+    )
+    assert code == 0, out
+    assert "OK (0 warning(s))" in out
+
+
+def test_max_scale_removing_every_point_is_rejected(tmp_path):
+    code, out = validate(tmp_path, max_scale=50.0)
+    assert code == 1, out
+    assert "removes every data point" in out
+
+
+def test_null_max_scale_exempts_a_dataset(tmp_path):
+    code, out = validate(
+        tmp_path,
+        max_scale=50.0,
+        datasets=[{"name": "TESTDATA", "order": "NLO", "max_scale": None}],
+    )
+    assert code == 0, out
+
+
+def test_non_positive_max_scale_is_rejected(tmp_path):
+    code, out = validate(
+        tmp_path, datasets=[{"name": "TESTDATA", "order": "NLO", "max_scale": -1}]
+    )
+    assert code == 1, out
+    assert "positive number" in out
+
+
+def test_max_scale_with_write_pseudodata_is_rejected(tmp_path):
+    code, out = validate(
+        tmp_path,
+        max_scale=500.0,
+        pseudodata_settings={},
+        actions_=["write_pseudodata"],
+    )
+    assert code == 1, out
+    assert "generates the pseudodata uncut" in out
+
+
+def _external_module(tmp_path, takes_max_scale):
+    module = tmp_path / "ext.py"
+    extra = ", max_scale=None" if takes_max_scale else ""
+    module.write_text(
+        f"class Ext:\n    def __init__(self, coefficients, rge_dict{extra}):\n"
+        "        self.num_data = 1\n"
+    )
+    return str(module)
+
+
+def test_max_scale_on_an_external_chi2_taking_it_is_valid(tmp_path):
+    code, out = validate(
+        tmp_path,
+        max_scale=500.0,
+        external_chi2={"Ext": {"path": _external_module(tmp_path, True)}},
+    )
+    assert code == 0, out
+
+
+def test_max_scale_on_an_external_chi2_not_taking_it_is_rejected(tmp_path):
+    code, out = validate(
+        tmp_path,
+        max_scale=500.0,
+        external_chi2={"Ext": {"path": _external_module(tmp_path, False)}},
+    )
+    assert code == 1, out
+    assert "takes no max_scale argument" in out
+
+
+def test_null_max_scale_exempts_an_external_chi2(tmp_path):
+    path = _external_module(tmp_path, False)
+    code, out = validate(
+        tmp_path,
+        max_scale=500.0,
+        external_chi2={"Ext": {"path": path, "max_scale": None}},
+    )
+    assert code == 0, out
+
+
+def test_non_positive_external_max_scale_is_rejected(tmp_path):
+    path = _external_module(tmp_path, True)
+    code, out = validate(
+        tmp_path, external_chi2={"Ext": {"path": path, "max_scale": 0}}
+    )
+    assert code == 1, out
+    assert "positive number" in out
+
+
 def test_runcard_without_any_data_is_rejected(tmp_path):
     code, out = validate(tmp_path, datasets=None, data_path=None, theory_path=None)
     assert code == 1, out
+    assert "no data to fit" in out
+
+
+_FITS_ONLY = dict(
+    datasets=None,
+    data_path=None,
+    theory_path=None,
+    use_quad=None,
+    coefficients=None,
+)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "fits::fitcontext global_information_table",
+        "fits::fitcontext plot_fisher_diagonals_heatmap(cmap='Reds')",
+        "fits::fitcontext pca_spectrum",
+    ],
+)
+def test_actions_under_fitcontext_need_no_setup_of_their_own(tmp_path, action):
+    """fitcontext takes the datasets and coefficients from each fit."""
+    code, out = validate(
+        tmp_path,
+        **_FITS_ONLY,
+        fits=[{"name": "my_fit", "path": "."}],
+        pca_settings={},
+        actions_=[action],
+    )
+    assert code == 0, out
+
+
+def test_fitcontext_also_takes_a_single_fit(tmp_path):
+    code, out = validate(
+        tmp_path,
+        **_FITS_ONLY,
+        fit={"name": "my_fit", "path": "."},
+        actions_=["fitcontext global_information_table"],
+    )
+    assert code == 0, out
+
+
+def test_single_fit_subkeys_are_checked_like_a_fits_entry(tmp_path):
+    """`fit:` is parsed by `parse_fit`, so it shares a `fits` entry's sub-keys."""
+    code, out = validate(
+        tmp_path,
+        **_FITS_ONLY,
+        fit={"name": "my_fit", "path": ".", "lable": "typo"},
+        actions_=["fitcontext global_information_table"],
+    )
+    assert code == 0, out
+    assert "fit: unknown sub-key 'lable'" in out
+
+
+def test_single_fit_is_a_parsed_key_not_a_raw_one():
+    keys = json.loads(KEYS_JSON.read_text())
+    assert "fit" not in keys["raw_keys"]
+    assert "fit" in keys["top_level_keys"]
+    assert keys["settings_blocks"]["fit"] == keys["settings_blocks"]["fits"]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "fits global_information_table",
+        "fits pca_spectrum",
+    ],
+)
+def test_a_setup_action_outside_fitcontext_still_needs_setup(tmp_path, action):
+    """Without fitcontext the Fisher actions read the runcard's own datasets."""
+    code, out = validate(
+        tmp_path,
+        **_FITS_ONLY,
+        fits=[{"name": "my_fit", "path": "."}],
+        pca_settings={},
+        actions_=[action],
+    )
+    assert code != 0
     assert "no data to fit" in out
 
 

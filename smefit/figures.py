@@ -4,17 +4,41 @@ smefit.figures.py
 Functions for creating figures and plots.
 """
 
+import itertools
 import logging
 
-import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.figure import Figure
+import scipy.stats
+from matplotlib.lines import Line2D
+from matplotlib.patches import Ellipse, Patch
+from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
 
-from smefit.plot_utils import select_params, set_plot_style
+from smefit.credible_intervals import bounds_settings
+from smefit.plot_utils import rescale_exponents, select_params, set_plot_style
 
 log = logging.getLogger(__name__)
+
+# Resolution of the grid a 2D KDE is drawn on, how far past the outermost
+# samples it extends (in bandwidths, so the tails are not truncated), and the
+# sample count above which a posterior is thinned before the estimate: its cost
+# grows linearly with the samples while the estimate barely moves past a few
+# thousand.
+_KDE_GRIDSIZE = 100
+_KDE_CUT = 3
+_KDE_MAX_SAMPLES = 5000
+
+# Hatch patterns handed out alongside the colour cycle, one per fit, so a filled
+# contour stays distinguishable in print and in greyscale. A hatch is always its
+# own unfilled layer over the fill: the PDF backend silently drops the hatch of a
+# patch that is both filled and hatched.
+_HATCH_CYCLE = ("///", "\\\\\\", "---", "|||", "...", "+++", "ooo")
+
+# Line styles handed out to the confidence levels inside the filled one, from
+# the widest down, so each level reads as its own contour; the filled level's
+# outline is solid. As for the hatches, the cycle repeats past its end.
+_LEVEL_LINESTYLE_CYCLE = ("dashed", "dotted", "dashdot")
 
 
 def _plot_heatmap(
@@ -135,9 +159,7 @@ def plot_chi2_scan(individual_chi2_scans, latex_label):
     results = {k: v for d in individual_chi2_scans for k, v in d.items()}
     for name, data in results.items():
         label = latex_label(name)
-        # Not plt.subplots, here or in any @figuregen in order to avoid a pyplot warning past 20 subplots
-        fig = Figure(figsize=(6, 5), layout="constrained")
-        ax = fig.subplots()
+        fig, ax = plt.subplots(figsize=(6, 5), layout="constrained")
         ax.plot(data["points"], data["chi2"], "-o", color="C0", markersize=4)
         ax.set_xlabel(label)
         ax.set_ylabel(r"$\chi^2$")
@@ -373,196 +395,1032 @@ def plot_posterior_correlations(
     )
 
 
-def _stairs_band(axis, low, high, edges, **kwargs):
-    """Fill between *low* and *high*, constant across each bin."""
-    return axis.stairs(high, edges, baseline=low, fill=True, linewidth=0, **kwargs)
+def _posterior_histograms(
+    fits, latex_label, params_to_plot, n_bins, shared_bins, n_cols
+):
+    """The shared core of :func:`plot_posterior_histograms` and
+    :func:`plot_posterior_histograms_comparison`.
+
+    One panel per coefficient, on a grid ``n_cols`` wide, every fit drawn in
+    its own colour on every panel it has samples for.
+    """
+    set_plot_style()
+
+    if not fits:
+        raise ValueError("fits is empty: list at least one fit under 'fits:'.")
+
+    per_fit = []
+    for fit in fits:
+        samples = fit.fit_results.samples
+        if not samples:
+            raise ValueError(
+                f"The fit '{fit.fit_name}' stored no posterior samples, so it "
+                "has no posterior to plot."
+            )
+        # fixed coefficients are stored too, as one constant repeated
+        fixed = set(fit.fixed_coefficients)
+        per_fit.append(
+            {
+                name: np.asarray(values, dtype=float)
+                for name, values in samples.items()
+                if name not in fixed
+            }
+        )
+
+    # union, in order of first appearance; selected once on it, since
+    # params_to_plot is global and fits need not share coefficients
+    names = list(dict.fromkeys(name for samples in per_fit for name in samples))
+    context = ", ".join(fit.fit_name for fit in fits)
+    selected = select_params(names, params_to_plot, context=context)
+
+    n_cols = max(1, min(int(n_cols), len(selected)))
+    n_rows = -(-len(selected) // n_cols)
+    fig, axes = plt.subplots(
+        n_rows,
+        n_cols,
+        figsize=(4.5 * n_cols, 3.5 * n_rows),
+        layout="constrained",
+        squeeze=False,
+    )
+    axes = axes.ravel()
+    for ax in axes[len(selected) :]:
+        ax.set_visible(False)
+
+    colors = [f"C{i}" for i in range(len(fits))]
+    for ax, name in zip(axes, selected):
+        drawn = [
+            (samples[name], color)
+            for samples, color in zip(per_fit, colors)
+            if name in samples
+        ]
+        if shared_bins:
+            lowest = min(values.min() for values, _ in drawn)
+            highest = max(values.max() for values, _ in drawn)
+            shared_edges = np.linspace(lowest, highest, int(n_bins) + 1)
+
+        for values, color in drawn:
+            if np.ptp(values) == 0:
+                # a point mass has no width to bin
+                ax.axvline(values[0], color=color, linewidth=1.5)
+                continue
+            edges = shared_edges if shared_bins else int(n_bins)
+            ax.hist(values, bins=edges, density=True, color=color, alpha=0.3)
+            ax.hist(
+                values,
+                bins=edges,
+                density=True,
+                histtype="step",
+                color=color,
+                linewidth=1.5,
+            )
+
+        ax.set_xlabel(latex_label(name))
+        # few ticks: at the report font size, more run into the next panel's
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
+        # the height of a normalised density has no meaning of its own to read
+        ax.set_yticks([])
+        ax.set_ylim(bottom=0)
+
+    handles = [
+        Patch(facecolor=color, edgecolor=color, alpha=0.5, label=fit.plot_label)
+        for color, fit in zip(colors, fits)
+    ]
+    fig.legend(
+        handles=handles,
+        loc="outside upper center",
+        ncols=min(len(handles), 4),
+        frameon=False,
+    )
+    return fig
 
 
-@figuregen
-def plot_data_theory_comparison(fit, fit_model, latex_label):
-    """Compare the data with the SM and with the EFT at a fit's posterior.
+@figure
+def plot_posterior_histograms(
+    fit,
+    latex_label,
+    params_to_plot=None,
+    n_bins=30,
+    n_cols=4,
+):
+    """Plot the marginal posterior of every coefficient of one fit.
 
-    Yields one ``(figure, dataset_name)`` per dataset listed under the
-    runcard's ``datasets``, whether or not the fit was run on it. The upper
-    panel shows
+    One panel per coefficient, on a grid ``n_cols`` wide. The histograms are
+    normalised densities.
 
-    - the measurements, with the total experimental uncertainty as error bar
-      (statistical and every systematic, correlated or not, in quadrature —
-      the diagonal of the experimental covmat);
-    - the SM prediction, banded by its theory uncertainty (the diagonal of the
-      theory covmat), whether or not ``use_theory_covmat`` puts it in the fit;
-    - the EFT prediction at the fit's best-fit point, banded by the 16th to
-      84th percentiles of the predictions over the posterior, with the theory
-      uncertainty sampled in when the fit was run with ``use_theory_covmat``
-      (see :meth:`smefit.model.EFTModel.posterior_predictive`). With quadratic
-      corrections the band need not be symmetric about the best fit, nor even
-      contain it.
+    Free and ``expr``-constrained coefficients both get a panel: a constrained
+    one has a posterior of its own, induced by the free ones it depends on.
+    Coefficients fixed to a ``value`` do not, and are left out.
 
-    The predictions are drawn constant across each bin. The lower panel shows
-    the same, divided by the SM. The legend gives the :math:`\\chi^2` per
-    data point of the SM and of the EFT best fit.
-
-    The predictions are those of the model the fit was run with
-    (``fit_model``). A runcard listing several ``fits`` overlays nothing: it
-    gets one set of figures per fit, named after it.
+    Fits run one coefficient at a time are fine here: their marginals are what
+    each individual fit sampled.
 
     Parameters
     ----------
     fit : smefit.fit_result.Fit
-        A previously run joint fit, loaded from disk.
-    fit_model : smefit.model.FitModel
-        Its model, data and covariance. Each dataset's :math:`\\chi^2` is
-        taken over its diagonal block of the fit's covariance, so it follows
-        ``use_t0`` and ``use_theory_covmat`` as the fit did, with correlations
-        across datasets ignored. It is evaluated on the predictions drawn: the
-        EFT at the best fit and the SM prediction itself.
+        A previously run fit, loaded from disk.
     latex_label : Callable[[str], str]
-        Writes a name in LaTeX (the ``latex_label`` resource); titles each
-        figure with its dataset.
+        Writes a name in LaTeX (the ``latex_label`` resource).
+    params_to_plot : list of str, optional
+        Restrict the panels to these coefficients, in this order. All the free
+        and constrained coefficients by default.
+    n_bins : int, optional
+        Number of histogram bins.
+    n_cols : int, optional
+        Panels per row.
 
     Raises
     ------
     ValueError
-        If the fit was run one coefficient at a time — its samples are
-        independent 1D posteriors, not points in the joint space the
-        predictions need — or stored no posterior samples.
+        If the fit stored no samples, or ``params_to_plot`` selects nothing it
+        has.
     """
-    if fit.individual_fit:
-        raise ValueError(
-            f"Fit '{fit.fit_name}' was run one coefficient at a time, so it has "
-            "no joint posterior to evaluate the predictions on."
+    return _posterior_histograms(
+        [fit], latex_label, params_to_plot, n_bins, False, n_cols
+    )
+
+
+@figure
+def plot_posterior_histograms_comparison(
+    fits,
+    latex_label,
+    params_to_plot=None,
+    n_bins=30,
+    shared_bins=False,
+    n_cols=4,
+):
+    """Overlay the marginal posteriors of several fits, one panel per coefficient.
+
+    One figure for the whole ``fits`` list, every fit in its own colour and
+    legend-labelled with the ``label`` of its ``fits`` entry (its name
+    otherwise). The panels are the union of the fits' coefficients, in order of
+    first appearance; one a fit did not sample just has no histogram from it.
+    The histograms are normalised, so fits with different numbers of samples
+    compare directly, and a one-at-a-time fit overlays a joint one.
+
+    The other parameters are those of :func:`plot_posterior_histograms`.
+
+    Parameters
+    ----------
+    fits : list of smefit.fit_result.Fit
+        Previously run fits, loaded from disk.
+    shared_bins : bool, optional
+        Whether every fit on a panel uses the same bins, spanning all of them,
+        so their bars line up. Off by default: each fit is binned over its own
+        range, so a posterior much narrower than the others on its panel still
+        gets ``n_bins`` bars rather than the few that fall inside it.
+
+    Raises
+    ------
+    ValueError
+        If ``fits`` is empty, or for any reason
+        :func:`plot_posterior_histograms` raises.
+    """
+    return _posterior_histograms(
+        fits, latex_label, params_to_plot, n_bins, shared_bins, n_cols
+    )
+
+
+def _scale_label(label, exponent):
+    """*label* with the power of ten its row is multiplied by, if any, in front."""
+    if exponent == 0:
+        return label
+    power = "10" if exponent == 1 else f"10^{{{exponent}}}"
+    return rf"${power}$ {label}"
+
+
+def _coefficient_bounds(
+    fits,
+    latex_label,
+    params_to_plot,
+    bounds_levels,
+    interval_types,
+    x_log,
+    lin_thr,
+    x_min,
+    x_max,
+    rescale_bounds,
+):
+    """The shared core of :func:`plot_coefficient_bounds` and
+    :func:`plot_coefficient_bounds_comparison`.
+
+    One figure per interval type, yielded as ``(figure, interval_type)`` so
+    each is saved under its own suffix. One row per coefficient, top to
+    bottom; every fit on its own offset within the row, one colour each; every
+    level as a bar of its own width, the widest interval thinnest so the
+    narrower ones read on top of it.
+
+    With ``rescale_bounds`` a row reaching much less far from zero than the
+    furthest-reaching one is multiplied by a power of ten, written in its
+    label, so bounds decades apart are all readable on the one linear axis
+    (:func:`rescale_exponents`).
+    """
+    if not fits:
+        raise ValueError("fits is empty: list at least one fit under 'fits:'.")
+    bounds_levels, interval_types = bounds_settings(bounds_levels, interval_types)
+    # widest first: drawn first and thinnest, under the narrower ones
+    levels = sorted(set(bounds_levels), reverse=True)
+
+    # the union over the fits, in order of first appearance: a coefficient one
+    # fit did not sample is a gap in its row, not an error. Chosen before any
+    # bound is computed, so the coefficients left out cost nothing.
+    names = list(dict.fromkeys(name for fit in fits for name in fit.bounded_parameters))
+    context = ", ".join(fit.fit_name for fit in fits)
+    names = select_params(names, params_to_plot, context=context)
+
+    for interval_type in interval_types:
+        bounds = [
+            {
+                level: fit.confidence_bounds(level, interval_type, params=names)
+                for level in levels
+            }
+            for fit in fits
+        ]
+
+        set_plot_style()
+        fig, ax = plt.subplots(
+            figsize=(10, max(3.0, len(names) * (0.5 + 0.2 * len(fits))))
         )
-    data = fit_model.data
-    eft_model = fit_model.eft_model
-    theory = eft_model.theory
-    results = fit.fit_results
-    free = eft_model.coefficients.free_names
-    try:
-        posterior = results.posterior_array(free)
-    except ValueError as e:
-        raise ValueError(f"Fit '{fit.fit_name}': {e}") from e
-    # every coefficient with samples has a best-fit value too
-    best_point = jnp.array([results.best_fit_point[name] for name in free])
+
+        rows = np.arange(len(names))[::-1]
+        # the fits of one row fill at most 60% of it, so the gap between two
+        # coefficients stays wider than the gap between two fits of the same one
+        spread = 0.6 * (len(fits) - 1) / len(fits)
+        shifts = np.linspace(spread / 2, -spread / 2, len(fits))
+        widths = np.linspace(1.0, 4.0, len(levels)) if len(levels) > 1 else [2.0]
+
+        # one power of ten per row, from everything drawn on it: its fits and
+        # levels share the factor, so they stay comparable within the row. A
+        # symmetric log axis already answers bounds decades apart, and the two
+        # are not combined.
+        exponents = [0] * len(names)
+        if rescale_bounds and not x_log:
+            exponents = rescale_exponents(
+                max(
+                    (
+                        abs(edge)
+                        for per_fit in bounds
+                        for per_level in per_fit.values()
+                        for piece in per_level.get(name, [])
+                        for edge in piece
+                    ),
+                    default=0.0,
+                )
+                for name in names
+            )
+
+        for fit_idx, per_fit in enumerate(bounds):
+            color = f"C{fit_idx}"
+            for row, name, exponent in zip(rows, names, exponents):
+                y = row + shifts[fit_idx]
+                factor = 10.0**exponent
+                for level, width in zip(levels, widths):
+                    # every piece of the region on the same row: a multimodal
+                    # posterior is drawn as the disjoint intervals it has
+                    for low, high in per_fit[level].get(name, []):
+                        ax.hlines(y, low * factor, high * factor, color=color, lw=width)
+
+        ax.axvline(0.0, ls="dashed", color="black", alpha=0.7)
+        ax.set_yticks(
+            rows,
+            [
+                _scale_label(latex_label(name), exponent)
+                for name, exponent in zip(names, exponents)
+            ],
+        )
+        ax.set_ylim(-0.75, len(names) - 0.25)
+        if x_log:
+            # bounds run either side of zero, which a plain log scale cannot show
+            ax.set_xscale("symlog", linthresh=lin_thr)
+        ax.set_xlim(x_min, x_max)
+        ax.grid(True, which="both", ls="dashed", axis="x", lw=0.5)
+        ax.set_xlabel(r"$c_i/\Lambda^2\ ({\rm TeV}^{-2})$", fontsize=20)
+
+        handles = [Line2D([], [], color=f"C{i}", lw=3) for i in range(len(fits))]
+        labels = [fit.plot_label for fit in fits]
+        handles.append(Line2D([], [], color="black", ls="dashed", alpha=0.7))
+        labels.append(r"$\mathrm{SM}$")
+        for level, width in zip(levels, widths):
+            handles.append(Line2D([], [], color="grey", lw=width))
+            labels.append(
+                rf"${level:.10g}\%\ \mathrm{{CL}}\ (\mathrm{{{interval_type.upper()}}})$"
+            )
+        ax.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0, 1.02, 1.0, 0.05),
+            frameon=False,
+            fontsize=14,
+            ncol=2,
+        )
+        yield fig, interval_type
+
+
+@figuregen
+def plot_coefficient_bounds(
+    fit,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    interval_types=None,
+    x_log=False,
+    lin_thr=1e-2,
+    x_min=None,
+    x_max=None,
+    rescale_bounds=True,
+):
+    """Plot the confidence bounds of one fit, one coefficient per row.
+
+    Parameters
+    ----------
+    fit : smefit.fit_result.Fit
+        A previously run fit, loaded from disk.
+    latex_label : Callable[[str], str]
+        Writes a name in LaTeX (the ``latex_label`` resource).
+    params_to_plot : list of str, optional
+        Restrict the rows to these coefficients, in this order, top to bottom.
+        All of them by default.
+    bounds_levels : float or list of float, optional
+        The confidence levels drawn, in percent, 68 and 95 by default — the
+        same key the bounds tables read. Each is a bar of its own width, the
+        widest interval thinnest.
+    interval_types : str or list of str, optional
+        The credible intervals drawn, among those
+        :meth:`Fit.confidence_bounds` accepts: ``eti`` (the default) or
+        ``hdi`` — the same key the bounds tables read, so a report quoting
+        both shows the same intervals. One figure per type, each yielded
+        with the type as its suffix. A region in several pieces is drawn as
+        all of them.
+    x_log : bool, optional
+        Draw the x-axis on a symmetric log scale, off by default.
+    lin_thr : float, optional
+        Half-width of the linear region of that scale, ``1e-2`` by default.
+        Ignored unless ``x_log``.
+    x_min, x_max : float, optional
+        Axis limits, chosen from the intervals drawn by default.
+    rescale_bounds : bool, optional
+        Multiply a row reaching much less far from zero than the
+        furthest-reaching one by a power of ten, written in front of its label
+        as ``10^2 c``, so that bounds decades apart are all readable on the one
+        linear axis. What counts is the largest absolute edge of a row, not the
+        width of its intervals: a tight interval far from zero is left alone.
+        One factor per row, shared by every fit and level drawn on it; rows
+        within a decade of the furthest-reaching one are left as they are. On
+        by default, and ignored with ``x_log``.
+
+    """
+    return _coefficient_bounds(
+        [fit],
+        latex_label,
+        params_to_plot,
+        bounds_levels,
+        interval_types,
+        x_log,
+        lin_thr,
+        x_min,
+        x_max,
+        rescale_bounds,
+    )
+
+
+@figuregen
+def plot_coefficient_bounds_comparison(
+    fits,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    interval_types=None,
+    x_log=False,
+    lin_thr=1e-2,
+    x_min=None,
+    x_max=None,
+    rescale_bounds=True,
+):
+    """Overlay the confidence bounds of several fits, one coefficient per row.
+
+    One figure for the whole ``fits`` list, every fit on its own offset within
+    a row and legend-labelled with the ``label`` of its ``fits`` entry (its
+    name otherwise). The rows are the union of the fits' coefficients; one a
+    fit did not sample is a gap for that fit. The parameters are those of
+    :func:`plot_coefficient_bounds`.
+
+    Raises
+    ------
+    ValueError
+        If ``fits`` is empty, or for any reason :func:`plot_coefficient_bounds`
+        raises.
+    """
+    return _coefficient_bounds(
+        fits,
+        latex_label,
+        params_to_plot,
+        bounds_levels,
+        interval_types,
+        x_log,
+        lin_thr,
+        x_min,
+        x_max,
+        rescale_bounds,
+    )
+
+
+def _reach_from_pieces(pieces):
+    """The mass reach, in TeV, of one coefficient's credible region.
+
+    ``pieces`` are the ``(low, high)`` intervals on :math:`c_i/\\Lambda^2`, in
+    :math:`\\mathrm{TeV}^{-2}`, that :meth:`Fit.confidence_bounds` returns. The
+    reach is :math:`1/\\sqrt{\\delta c}`, :math:`\\delta c` the half-width of
+    the region from its lowest edge to its highest: a measure of sensitivity,
+    meaningful whether or not the region contains zero. A region in several
+    pieces counts the gaps between them as part of its width. NaN when there
+    is no region, or it has no width (a coefficient held at one value).
+    """
+    if not pieces:
+        return np.nan
+    half_width = (max(high for _, high in pieces) - min(low for low, _ in pieces)) / 2
+    if not half_width > 0:
+        return np.nan
+    return 1.0 / np.sqrt(half_width)
+
+
+def _mass_reach(
+    fits,
+    latex_label,
+    params_to_plot,
+    bounds_levels,
+    interval_types,
+    y_log,
+    y_min,
+    y_max,
+):
+    """The shared core of :func:`plot_mass_reach` and
+    :func:`plot_mass_reach_comparison`.
+
+    One figure per interval type, yielded as ``(figure, interval_type)``. One
+    group of bars per coefficient, left to right; every fit a bar of its own
+    colour within the group; every level drawn over the same bar, the
+    narrowest interval (the highest reach) faintest underneath, so each wider
+    one reads as a solid bar on top of it.
+    """
+    if not fits:
+        raise ValueError("fits is empty: list at least one fit under 'fits:'.")
+    bounds_levels, interval_types = bounds_settings(bounds_levels, interval_types)
+    # narrowest first: tallest bar, drawn first and faintest, under the others
+    levels = sorted(set(bounds_levels))
+
+    names = list(dict.fromkeys(name for fit in fits for name in fit.bounded_parameters))
+    context = ", ".join(fit.fit_name for fit in fits)
+    names = select_params(names, params_to_plot, context=context)
+
+    alphas = np.linspace(0.35, 1.0, len(levels)) if len(levels) > 1 else [1.0]
+    # the fits of one group fill 80% of it, leaving a gap between coefficients
+    bar_width = 0.8 / len(fits)
+    shifts = (np.arange(len(fits)) - (len(fits) - 1) / 2) * bar_width
+    cols = np.arange(len(names))
+
+    for interval_type in interval_types:
+        set_plot_style()
+        fig, ax = plt.subplots(
+            figsize=(max(6.0, len(names) * (0.4 + 0.25 * len(fits))), 5.0)
+        )
+
+        drawn_reach = []
+        for fit_idx, fit in enumerate(fits):
+            color = f"C{fit_idx}"
+            for level, alpha in zip(levels, alphas):
+                bounds = fit.confidence_bounds(level, interval_type, params=names)
+                reach = np.array(
+                    [_reach_from_pieces(bounds.get(name, [])) for name in names]
+                )
+                drawn = np.isfinite(reach)
+                drawn_reach.extend(reach[drawn])
+                ax.bar(
+                    cols[drawn] + shifts[fit_idx],
+                    reach[drawn],
+                    width=bar_width,
+                    color=color,
+                    alpha=alpha,
+                    edgecolor=color,
+                    linewidth=0.5,
+                )
+
+        ax.set_xticks(cols, [latex_label(name) for name in names], rotation=90)
+        ax.set_xlim(-0.6, len(names) - 0.4)
+        bottom = y_min
+        if y_log:
+            ax.set_yscale("log")
+            ax.yaxis.set_major_formatter(FormatStrFormatter(r"$%g$"))
+            ax.yaxis.set_minor_formatter(FormatStrFormatter(""))
+            # a bar on a log scale has no zero to start from: autoscaling would
+            # cut it at the shortest one, so it starts a power of ten below
+            # instead (the 0.5 factor keeps bars on or near a power of ten visible)
+            if bottom is None and drawn_reach:
+                bottom = 10.0 ** np.floor(np.log10(min(drawn_reach) * 0.5))
+        ax.set_ylim(bottom, y_max)
+        ax.grid(True, which="both", ls="dashed", axis="y", lw=0.5)
+        ax.set_axisbelow(True)
+        ax.set_ylabel(r"$\Lambda/\sqrt{|c_i|}\ ({\rm TeV})$", fontsize=20)
+
+        handles = [Patch(color=f"C{i}") for i in range(len(fits))]
+        labels = [fit.plot_label for fit in fits]
+        for level, alpha in zip(levels, alphas):
+            handles.append(Patch(color="grey", alpha=alpha))
+            labels.append(
+                rf"${level:.10g}\%\ \mathrm{{CL}}\ (\mathrm{{{interval_type.upper()}}})$"
+            )
+        ax.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0, 1.02, 1.0, 0.05),
+            frameon=False,
+            fontsize=14,
+            ncol=2,
+        )
+        fig.tight_layout()
+        yield fig, interval_type
+
+
+@figuregen
+def plot_mass_reach(
+    fit,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    interval_types=None,
+    y_log=True,
+    y_min=None,
+    y_max=None,
+):
+    """Plot the mass reach :math:`\\Lambda/\\sqrt{|c_i|}` of one fit, one bar
+    per coefficient.
+
+    The reach is :math:`1/\\sqrt{\\delta c_i}`, in TeV, with
+    :math:`\\delta c_i` the half-width of the credible region on
+    :math:`c_i/\\Lambda^2` (:math:`\\mathrm{TeV}^{-2}`), from its lowest edge
+    to its highest. A half-width measures how tightly the data constrain the
+    coefficient, so the reach does not depend on where the region is centred,
+    and stays defined when it excludes zero. A coefficient with no region
+    (no samples), or one of no width, has no bar.
+
+    Parameters
+    ----------
+    fit : smefit.fit_result.Fit
+        A previously run fit, loaded from disk.
+    latex_label : Callable[[str], str]
+        Writes a name in LaTeX (the ``latex_label`` resource).
+    params_to_plot : list of str, optional
+        Restrict the bars to these coefficients, in this order, left to right.
+        All of them by default.
+    bounds_levels : float or list of float, optional
+        The confidence levels drawn, in percent, 68 and 95 by default — the
+        same key the bounds plots and tables read. All are drawn over the same
+        bar: the narrowest interval, hence the highest reach, faintest.
+    interval_types : str or list of str, optional
+        ``eti`` (the default) and/or ``hdi``, as for
+        :func:`plot_coefficient_bounds`. One figure per type, each yielded
+        with the type as its suffix.
+    y_log : bool, optional
+        Draw the reach on a log scale, the default: reaches typically span
+        from below 1 to tens of TeV.
+    y_min, y_max : float, optional
+        Axis limits, chosen from the bars drawn by default; on a log scale
+        the lower one is the power of ten below the shortest bar, so every
+        bar is seen from its base.
+
+    """
+    return _mass_reach(
+        [fit],
+        latex_label,
+        params_to_plot,
+        bounds_levels,
+        interval_types,
+        y_log,
+        y_min,
+        y_max,
+    )
+
+
+@figuregen
+def plot_mass_reach_comparison(
+    fits,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    interval_types=None,
+    y_log=True,
+    y_min=None,
+    y_max=None,
+):
+    """Compare the mass reach of several fits, one group of bars per
+    coefficient.
+
+    One figure for the whole ``fits`` list, every fit a bar of its own colour
+    within each group, legend-labelled with the ``label`` of its ``fits``
+    entry (its name otherwise). The groups are the union of the fits'
+    coefficients; one a fit did not sample has no bar from it. The reach and
+    the parameters are those of :func:`plot_mass_reach`.
+
+    Raises
+    ------
+    ValueError
+        If ``fits`` is empty, or for any reason :func:`plot_mass_reach` raises.
+    """
+    return _mass_reach(
+        fits,
+        latex_label,
+        params_to_plot,
+        bounds_levels,
+        interval_types,
+        y_log,
+        y_min,
+        y_max,
+    )
+
+
+def _kde_grid(x, y, bw_adjust=1.5):
+    """Evaluate a 2D Gaussian KDE of the samples ``(x, y)`` on a regular grid.
+
+    Returns ``(xx, yy, density, sample_density)``: the first three are the
+    ``(_KDE_GRIDSIZE, _KDE_GRIDSIZE)`` grid and the density on it, which is what
+    gets drawn; ``sample_density`` is the same KDE at the (thinned) samples,
+    which is what :func:`_density_level` reads the contour level off.
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    # checked before thinning, which draws one set of indices for both and
+    # would otherwise silently pair up samples from different draws
+    if x.size != y.size:
+        raise ValueError(f"x and y must be the same size, got {x.size} and {y.size}.")
+
+    if x.size > _KDE_MAX_SAMPLES:
+        # a seeded random subsample, not a stride: NUTS stores its chains
+        # interleaved (sample k is chain k mod C), so x[::stride] keeps only the
+        # chains whose index the stride hits — with 4 chains a stride of 2
+        # drops half of them, a stride of 4 all but one, and with them any mode
+        # only those chains found. The seed keeps the plot reproducible.
+        idx = np.random.default_rng(0).choice(x.size, _KDE_MAX_SAMPLES, replace=False)
+        x, y = x[idx], y[idx]
+
+    kde = scipy.stats.gaussian_kde(np.vstack([x, y]))
+    kde.set_bandwidth(kde.factor * bw_adjust)
+
+    bw_x = float(np.sqrt(kde.covariance[0, 0]))
+    bw_y = float(np.sqrt(kde.covariance[1, 1]))
+    x_grid = np.linspace(
+        x.min() - _KDE_CUT * bw_x, x.max() + _KDE_CUT * bw_x, _KDE_GRIDSIZE
+    )
+    y_grid = np.linspace(
+        y.min() - _KDE_CUT * bw_y, y.max() + _KDE_CUT * bw_y, _KDE_GRIDSIZE
+    )
+    xx, yy = np.meshgrid(x_grid, y_grid)
+    density = kde(np.vstack([xx.ravel(), yy.ravel()])).reshape(xx.shape)
+    sample_density = kde(np.vstack([x, y]))
+    return xx, yy, density, sample_density
+
+
+def _density_level(sample_density, level):
+    """The iso-density value enclosing ``level`` percent of the joint 2D
+    posterior of the pair.
+
+    It is the ``1 - level`` quantile of the density *at the samples*, so
+    ``level`` percent of them lie inside the contour by construction. Reading
+    it off the grid instead — sorting the grid densities and cutting where
+    their cumulative sum reaches ``level`` — systematically over-covers.
+    """
+    return float(np.quantile(sample_density, 1.0 - level / 100.0))
+
+
+def _gaussian_ellipse(x, y):
+    """The Gaussian of the samples ``(x, y)``, as the shape of its ellipses.
+
+    Returns ``(center, axes, angle)``: the samples' mean — the point their
+    covariance is taken about — the full ``(width, height)`` of the ellipse at
+    one unit of chi-squared, ``2 * sqrt(eigenvalue)``, major axis first, and
+    the major axis's angle in degrees. Every level is the same ellipse scaled:
+    the one holding ``level`` percent of the joint 2D distribution has its axes
+    times ``sqrt(chi2_2(level))``, the quantile of a chi-squared with two
+    degrees of freedom, not one.
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.size != y.size:
+        raise ValueError(f"x and y must be the same size, got {x.size} and {y.size}.")
+
+    # symmetric: eigh keeps everything real and sorts the eigenvalues ascending
+    eig_val, eig_vec = np.linalg.eigh(np.cov(x, y))
+    major = eig_vec[:, -1]
+    angle = float(np.degrees(np.arctan2(major[1], major[0])))
+    center = (float(np.mean(x)), float(np.mean(y)))
+    return center, 2 * np.sqrt(eig_val[::-1]), angle
+
+
+def _inner_linestyles(n_inner):
+    """The line styles of the ``n_inner`` levels inside the filled one, widest
+    first: :data:`_LEVEL_LINESTYLE_CYCLE` in order, repeated past its end."""
+    return [
+        _LEVEL_LINESTYLE_CYCLE[idx % len(_LEVEL_LINESTYLE_CYCLE)]
+        for idx in range(n_inner)
+    ]
+
+
+def _level_legend(levels):
+    """The legend entries of the confidence ``levels`` (percent, widest first),
+    as ``(handles, labels)``: in grey, as they are drawn for every fit — a
+    filled patch with a solid outline for the widest, a line in its own style
+    for each narrower one."""
+    filled, *inner = levels
+    handles = [Patch(facecolor="grey", edgecolor="grey", alpha=0.3, lw=1.5)]
+    handles += [
+        Line2D([], [], color="grey", ls=style, lw=1.5)
+        for style in _inner_linestyles(len(inner))
+    ]
+    # written as the bounds plot writes its levels: the ``%`` escaped, since
+    # the text goes through LaTeX, where a bare one starts a comment
+    return handles, [rf"${level:.10g}\%\ \mathrm{{CL}}$" for level in levels]
+
+
+def _draw_pair(ax, x, y, color, levels, contours, hatch):
+    """Draw one fit's 2D posterior of the samples ``(x, y)`` on ``ax``.
+
+    ``levels`` are in percent, widest first: the widest region is filled
+    (``alpha=0.3``, the ``hatch`` layer over it when one is given, a solid
+    outline), every narrower one an outline in its own line style, from
+    :data:`_LEVEL_LINESTYLE_CYCLE`. ``contours`` is the fit's style:
+    ``"kde"``, iso-density contours of one KDE evaluation shared by every
+    level, or ``"gaussian"`` ellipses. Returns the fit's legend handle: a
+    tuple of patches, overlaid by the legend.
+    """
+    filled, *inner = levels
+    inner_styles = _inner_linestyles(len(inner))
+
+    if contours == "kde":
+        xx, yy, density, sample_density = _kde_grid(x, y)
+
+        def region(level, **kwargs):
+            low = _density_level(sample_density, level)
+            # the level comes from the samples, the fill from the grid, which
+            # need not resolve the very peak: nudge the top past the level so
+            # contourf's levels always increase
+            top = float(np.nextafter(max(float(density.max()), low), np.inf))
+            return ax.contourf(xx, yy, density, levels=[low, top], **kwargs)
+
+        def outline(level, **kwargs):
+            low = _density_level(sample_density, level)
+            return ax.contour(xx, yy, density, levels=[low], colors=[color], **kwargs)
+
+        region(filled, colors=[color], alpha=0.3)
+        if hatch:
+            region(filled, colors="none", hatches=[hatch]).set_edgecolor(color)
+        outline(filled, linewidths=1.5)
+        for level, style in zip(inner, inner_styles):
+            outline(level, linestyles=style, linewidths=1.5)
+    else:
+
+        # one Gaussian per fit and panel, every level and layer a scaling of it
+        center, axes, angle = _gaussian_ellipse(x, y)
+
+        def draw_ellipse(level, **kwargs):
+            scale = np.sqrt(scipy.stats.chi2.ppf(level / 100.0, 2))
+            ax.add_patch(Ellipse(center, *(scale * axes), angle=angle, **kwargs))
+
+        draw_ellipse(filled, facecolor=color, edgecolor="none", alpha=0.3)
+        if hatch:
+            draw_ellipse(filled, facecolor="none", edgecolor=color, hatch=hatch, lw=0)
+        draw_ellipse(filled, fill=False, edgecolor=color, lw=1.5)
+        for level, style in zip(inner, inner_styles):
+            draw_ellipse(level, fill=False, edgecolor=color, ls=style, lw=1.5)
+
+    return (
+        Patch(facecolor=color, edgecolor="none", alpha=0.3),
+        *(
+            [Patch(facecolor="none", edgecolor=color, hatch=hatch, lw=0)]
+            if hatch
+            else []
+        ),
+        Patch(fill=False, edgecolor=color, lw=1.5),
+    )
+
+
+def _posterior_contours(fits, latex_label, params_to_plot, bounds_levels, hatch):
+    """The shared core of :func:`plot_posterior_contours` and
+    :func:`plot_posterior_contours_comparison`.
+
+    The lower triangle of the coefficient matrix: the panel in row ``j - 1``,
+    column ``i`` has coefficient ``i`` on the x-axis and ``j`` on the y-axis.
+    Every fit is drawn in every panel whose two coefficients it sampled; one it
+    did not sample leaves that fit out of the panel. Each fit is drawn in
+    the style its ``fits`` entry sets with ``contours``.
+    The legend and title go in
+    the free upper-right cell, or inside the axes for a single panel.
+    """
+    if not fits:
+        raise ValueError("fits is empty: list at least one fit under 'fits:'.")
+    # rejected before any figure exists to be half-drawn
+    for fit in fits:
+        if fit.individual_fit:
+            raise ValueError(
+                f"Fit '{fit.fit_name}' was run one coefficient at a time, so "
+                "there is no joint posterior to draw contours from."
+            )
+        if not fit.fit_results.samples:
+            raise ValueError(
+                f"Fit '{fit.fit_name}' stored no posterior samples, so there is "
+                "nothing to draw contours from."
+            )
+
+    bounds_levels, _ = bounds_settings(bounds_levels, None)
+    # widest first: filled, the narrower ones outlined on top of it
+    levels = sorted(set(bounds_levels), reverse=True)
+
+    # the union over the fits, in order of first appearance, as for the bounds
+    names = list(dict.fromkeys(name for fit in fits for name in fit.bounded_parameters))
+    context = ", ".join(fit.fit_name for fit in fits)
+    names = select_params(names, params_to_plot, context=context)
+    if len(names) < 2:
+        raise ValueError(
+            f"Contours need at least two coefficients, {context} leave "
+            f"{names} to plot."
+        )
+
+    # each fit's own free coefficients only: the stored samples also hold its
+    # fixed and derived ones, and a coefficient free in one fit but fixed in
+    # another would otherwise draw the latter as a constant — a singular KDE —
+    # and pull its value into the pooled limits
+    samples = [
+        {
+            name: np.asarray(fit.fit_results.samples[name], dtype=float)
+            for name in fit.bounded_parameters
+        }
+        for fit in fits
+    ]
+    hatches = [
+        _HATCH_CYCLE[idx % len(_HATCH_CYCLE)] if hatch else None
+        for idx in range(len(fits))
+    ]
+
+    # one range per coefficient, wherever it appears: the pooled samples of
+    # every fit, padded by 10%
+    limits = {}
+    for name in names:
+        values = np.concatenate([s[name] for s in samples if name in s])
+        low, high = float(values.min()), float(values.max())
+        pad = 0.1 * (high - low) if high > low else abs(low) or 1.0
+        limits[name] = (low - pad, high + pad)
 
     set_plot_style()
+    n_par = len(names)
+    n_cells = n_par - 1
+    single_panel = n_par == 2
+    subplot_size = 6 if single_panel else 4
+    label_size, tick_size = (22, 14) if single_panel else (26, 22)
+    legend_size, title_size = (12, 20) if single_panel else (20, 24)
+    # from three coefficients the lower triangle leaves the upper-right cell
+    # free for the legend; two columns at least, so it has room
+    n_cols = n_cells if single_panel else max(n_cells, 2)
+    fig = plt.figure(figsize=(n_cols * subplot_size, n_cells * subplot_size))
+    grid = plt.GridSpec(n_cells, n_cols, hspace=0.1, wspace=0.1)
 
-    eft_best = np.asarray(eft_model.forward_map(best_point))
-    eft_samples = np.asarray(eft_model.posterior_predictive(posterior))
-    eft_low, eft_high = np.percentile(eft_samples, [16, 84], axis=0)
-    sm = np.asarray(theory.sm_pred)
-    sm_err = np.sqrt(np.diag(np.asarray(theory.sm_covmat)))
-    cv = np.asarray(data.cv)
-    exp_err = np.sqrt(np.diag(np.asarray(data.exp_covmat)))
-    fit_covmat = np.asarray(fit_model.fit_covmat)
+    handles = [None] * len(fits)
+    for i, j in itertools.combinations(range(n_par), 2):
+        x_name, y_name = names[i], names[j]
+        ax = fig.add_subplot(grid[j - 1, i])
 
-    def chi2_label(prediction, idx, ndata):
-        residuals = cv[idx] - prediction[idx]
-        chi2 = residuals @ np.linalg.solve(fit_covmat[idx, idx], residuals)
-        return r"\chi^2/N_{{\rm dat}} = {:.2f}".format(chi2 / ndata)
+        for idx, fit_samples in enumerate(samples):
+            if x_name not in fit_samples or y_name not in fit_samples:
+                continue
+            handles[idx] = _draw_pair(
+                ax,
+                fit_samples[x_name],
+                fit_samples[y_name],
+                f"C{idx}",
+                levels,
+                fits[idx].contours,
+                hatches[idx],
+            )
 
-    offset = 0
-    for name, ndata in zip(data.names, data.ndata_list):
-        idx = slice(offset, offset + ndata)
-        offset += ndata
-        x = np.arange(1, ndata + 1)
-        sm_chi2 = chi2_label(sm, idx, ndata)
-        eft_chi2 = chi2_label(eft_best, idx, ndata)
-        has_th_err = bool(sm_err[idx].any())
+        ax.set_xlim(*limits[x_name])
+        ax.set_ylim(*limits[y_name])
+        ax.locator_params(axis="x", nbins=5)
+        ax.locator_params(axis="y", nbins=6)
+        ax.minorticks_on()
+        ax.grid(linestyle="dotted", linewidth=0.5)
+        ax.tick_params(axis="both", which="major", labelsize=tick_size)
+        # only the outer panels carry axis and tick labels
+        if j == n_par - 1:
+            ax.set_xlabel(latex_label(x_name), fontsize=label_size)
+        else:
+            ax.tick_params(axis="x", which="both", labelbottom=False)
+        if i == 0:
+            ax.set_ylabel(latex_label(y_name), fontsize=label_size)
+        else:
+            ax.tick_params(axis="y", which="both", labelleft=False)
 
-        # a bare Figure, not plt.subplots: see plot_chi2_scan
-        fig = Figure(figsize=(max(7, ndata * 0.4), 7), layout="constrained")
-        ax, ax_ratio = fig.subplots(
-            2,
-            1,
-            sharex=True,
-            gridspec_kw={"height_ratios": [3, 1], "hspace": 0.05},
+    # a fit every panel left out (it sampled no pair of the selection) has
+    # nothing to stand for in the legend
+    drawn = [idx for idx, handle in enumerate(handles) if handle is not None]
+    legend_handles = [handles[idx] for idx in drawn]
+    legend_labels = [fits[idx].plot_label for idx in drawn]
+    # then the levels, which every fit shares: which outline is which
+    level_handles, level_labels = _level_legend(levels)
+    legend_handles += level_handles
+    legend_labels += level_labels
+
+    # the levels are in the legend; the title says which kind they are
+    title = r"$\mathrm{2D\ marginalised\ posterior}$"
+    if single_panel:
+        # ``ax`` is the one panel: an ordinary plot's legend and title
+        ax.legend(
+            legend_handles,
+            legend_labels,
+            loc="best",
+            fontsize=legend_size,
+            handlelength=2.5,
+            framealpha=0.9,
         )
-        # The theory is drawn across its whole bin, a central line over its
-        # band; the data are points on top. The gids name each artist, which is
-        # how the tests find them.
-        edges = np.arange(0.5, ndata + 1.5)
-        for axis, norm in ((ax, 1.0), (ax_ratio, sm[idx])):
-            sm_band = (
-                _stairs_band(
-                    axis,
-                    (sm[idx] - sm_err[idx]) / norm,
-                    (sm[idx] + sm_err[idx]) / norm,
-                    edges,
-                    color="C0",
-                    alpha=0.3,
-                    zorder=2,
-                    gid="sm_band",
-                )
-                if has_th_err
-                else None
-            )
-            # baseline=None: an unfilled stairs otherwise closes down to zero
-            # at both ends of the axis
-            sm_line = axis.stairs(
-                sm[idx] / norm,
-                edges,
-                baseline=None,
-                color="C0",
-                linewidth=1.5,
-                zorder=3,
-                gid="sm",
-            )
-            eft_band = _stairs_band(
-                axis,
-                eft_low[idx] / norm,
-                eft_high[idx] / norm,
-                edges,
-                color="C1",
-                alpha=0.3,
-                zorder=2.1,
-                gid="eft_band",
-            )
-            eft_line = axis.stairs(
-                eft_best[idx] / norm,
-                edges,
-                baseline=None,
-                color="C1",
-                linewidth=1.5,
-                zorder=3.1,
-                gid="eft",
-            )
-            data_points = axis.errorbar(
-                x,
-                cv[idx] / norm,
-                # an error must stay positive when divided by a negative SM
-                yerr=exp_err[idx] / np.abs(norm),
-                fmt="o",
-                color="black",
-                markersize=4,
-                capsize=3,
-                elinewidth=1,
-                zorder=4,
-            )
-            axis.grid(alpha=0.3)
+        fig.suptitle(title, fontsize=title_size)
+    else:
+        legend_ax = fig.add_subplot(grid[0, 1:])
+        legend_ax.axis("off")
+        legend_ax.legend(
+            legend_handles,
+            legend_labels,
+            loc="lower left",
+            frameon=False,
+            fontsize=legend_size,
+            handlelength=2.5,
+            handletextpad=1,
+        )
+        legend_ax.text(
+            0.05,
+            0.95,
+            title,
+            fontsize=title_size,
+            transform=legend_ax.transAxes,
+            verticalalignment="top",
+        )
+    return fig
 
-        # Each theory entry pairs a line with its band.
-        handles_labels = [
-            (
-                (sm_band, sm_line) if has_th_err else sm_line,
-                rf"$\mathrm{{SM}},\ {sm_chi2}$",
-            ),
-            (
-                (eft_band, eft_line),
-                # the fit's label is the runcard's, already LaTeX or plain text
-                rf"$\mathrm{{EFT}}$: {fit.plot_label}, ${eft_chi2}$",
-            ),
-            (data_points, r"$\mathrm{Data,\ stat.} + \mathrm{syst.}$"),
-        ]
-        ax.legend(*zip(*handles_labels), fontsize=12)
 
-        ax.set_title(latex_label(name), fontsize=18)
-        ax.set_ylabel(r"$\mathrm{Observable}$", fontsize=16)
-        ax_ratio.axhline(1.0, color="black", linewidth=0.8, linestyle="--")
-        ax_ratio.set_ylabel(r"$\mathrm{Ratio\ to\ SM}$", fontsize=16)
-        ax_ratio.set_xlabel(r"$\mathrm{Bin}$")
-        ax_ratio.set_xticks(x)
-        ax_ratio.set_xlim(edges[0], edges[-1])
-        yield fig, name
+@figure
+def plot_posterior_contours(
+    fit,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    hatch=True,
+):
+    """Plot the pairwise 2D posterior contours of one fit, as a corner plot.
+
+    The regions are kernel density contours, or Gaussian ellipses built from
+    the samples' covariance where the fit's ``fits`` entry sets
+    ``contours: gaussian``. Ellipses are opt-in: they misrepresent a non-Gaussian
+    posterior — quadratic corrections, a nonlinear ``expr`` constraint, a
+    prior cutting into the likelihood, an external likelihood — with no
+    warning.
+
+    Parameters
+    ----------
+    fit : smefit.fit_result.Fit
+        A previously run joint fit with posterior samples, loaded from disk.
+    latex_label : Callable[[str], str]
+        Writes a name in LaTeX (the ``latex_label`` resource).
+    params_to_plot : list of str, optional
+        Restrict the panels to these coefficients, in this order. All of them
+        by default.
+    bounds_levels : float or list of float, optional
+        The confidence levels drawn, in percent, 68 and 95 by default. Each
+        region holds that fraction of the joint 2D posterior of its pair, so
+        its projection onto an axis is wider than the 1D interval at the same
+        level in the bounds tables and plots, although they read the same key.
+        The widest region is filled, every narrower one an outline in its own
+        line style.
+    hatch : bool, optional
+        Hatch the filled region, one pattern per fit, so it reads in print
+        and greyscale. On by default.
+    """
+    return _posterior_contours([fit], latex_label, params_to_plot, bounds_levels, hatch)
+
+
+@figure
+def plot_posterior_contours_comparison(
+    fits,
+    latex_label,
+    params_to_plot=None,
+    bounds_levels=None,
+    hatch=True,
+):
+    """Overlay the pairwise 2D posterior contours of several fits.
+
+    One figure for the whole ``fits`` list, one colour (and hatch) per fit,
+    legend-labelled with the ``label`` of its ``fits`` entry (its name
+    otherwise). The coefficients are the union of the fits'; a fit is left
+    out of every panel showing a coefficient it did not sample, and each fit
+    is drawn in the style of its own ``contours``. The
+    parameters are those of
+    :func:`plot_posterior_contours`.
+    """
+    return _posterior_contours(fits, latex_label, params_to_plot, bounds_levels, hatch)
 
 
 @figure

@@ -6,7 +6,6 @@ Model module of smefit, where the prediction model is defined.
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -231,27 +230,3 @@ def gaussian_draws(covmat, n_draws, key):
     eigvals, eigvecs = jnp.linalg.eigh(jnp.asarray(covmat))
     root = eigvecs * jnp.sqrt(jnp.clip(eigvals, 0.0, None))
     return jax.random.normal(key, (n_draws, len(eigvals))) @ root.T
-
-
-@dataclass(eq=False)
-class FitModel:
-    """The model a fit was run with, over the datasets to draw at it.
-
-    Built by ``smefitConfig.produce_fit_model`` from the fit's own runcard, so
-    ``use_quad``, ``rge``, ``use_t0``, ``use_theory_covmat``, the coefficients
-    and their constraints are the fit's. The datasets are those the report
-    lists.
-
-    Attributes
-    ----------
-    data : smefit.core.DataGroup
-    eft_model : EFTModel
-        Its ``theory`` is the datasets' theory, in ``data`` order.
-    fit_covmat : jnp.ndarray, shape (n_data, n_data)
-        The fit's covariance over ``data``, so a dataset's :math:`\\chi^2`
-        follows ``use_t0`` and ``use_theory_covmat`` as the fit did.
-    """
-
-    data: object
-    eft_model: EFTModel
-    fit_covmat: object

@@ -482,7 +482,14 @@ class smefitConfig(Config):
         log.info("Whitening: centering on the coefficients' baseline point.")
         return _whitening_baseline_shift
 
-    def produce_eft_model(self, theory, coefficients, rge_matrix, use_quad=False):
+    def produce_eft_model(
+        self,
+        theory,
+        coefficients,
+        rge_matrix,
+        use_quad=False,
+        use_theory_covmat=False,
+    ):
         """Produce EFT model mapping coefficients to theory predictions.
 
         ``rge_matrix`` is deliberately required: giving it a ``None`` default
@@ -490,7 +497,13 @@ class smefitConfig(Config):
         ``KeyError`` and substitutes the default) and hand back a model with no
         RGE running, silently.
         """
-        return EFTModel(theory, coefficients, use_quad, rge_matrix)
+        return EFTModel(
+            theory,
+            coefficients,
+            use_quad,
+            rge_matrix,
+            use_theory_covmat=use_theory_covmat,
+        )
 
     def parse_external_chi2(self, external_chi2):
         """Parse the `external_chi2:` mapping of custom likelihood modules.

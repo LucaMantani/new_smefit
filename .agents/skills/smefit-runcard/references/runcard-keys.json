@@ -146,6 +146,7 @@
     "use_theory_covmat": {
       "default": "False",
       "used_by": [
+        "eft_model",
         "fit_covmat",
         "pseudodata"
       ]

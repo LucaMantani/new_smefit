@@ -227,7 +227,7 @@ def test_map_to_smefit_skips_operators_with_no_overlap():
 
 
 # ---------------------------------------------------------------------------
-# RGEmatrix_dict — external couplings and the imaginary-value guard
+# RGEmatrix_dict — external couplings and complex evolved points
 # ---------------------------------------------------------------------------
 
 
@@ -251,12 +251,13 @@ def test_rge_matrix_external_coupling_gives_an_all_zero_column():
     assert result.empty  # all-zero rows are stripped
 
 
-def test_rge_matrix_dict_rejects_imaginary_results(monkeypatch):
-    """A complex evolved coefficient is a bug in the setup, not a valid result."""
+def test_rge_matrix_dict_keeps_real_part_of_complex_results(monkeypatch, caplog):
+    """A CP phase in the running makes the evolved point complex: the real part
+    is mapped back and the imaginary one on a read coefficient is warned about."""
     from smefit.rge import runner as runner_mod
 
     class _FakeRun:
-        dict = {"phiBox": complex(1e-3, 1e-3)}
+        dict = {"phiBox": complex(1e-6, 1e-7)}
 
     class _FakeWilson:
         def __init__(self, *args, **kwargs):
@@ -271,8 +272,36 @@ def test_rge_matrix_dict_rejects_imaginary_results(monkeypatch):
     monkeypatch.setattr(runner_mod.wilson, "Wilson", _FakeWilson)
 
     rge = RGE(["OpBox"], init_scale=1000.0)
-    with pytest.raises(ValueError, match="Imaginary values"):
-        rge.RGEmatrix_dict(500.0)
+    with caplog.at_level(logging.WARNING, logger="smefit.rge.runner"):
+        result = rge.RGEmatrix_dict(500.0)
+
+    assert result["OpBox"]["OpBox"] == pytest.approx(1.0)
+    assert "Running OpBox to 500 GeV gives imaginary parts" in caplog.text
+    assert "phiBox (1e-07)" in caplog.text
+
+
+def test_map_to_smefit_drops_imaginary_parts_it_does_not_read(caplog):
+    """CKM-generated phases land on flavour off-diagonal entries no SMEFiT
+    operator reads: they are dropped with the entry, without a warning, and an
+    imaginary part at rounding level on a read entry is not warned about."""
+    rge = RGE(["OpBox"], init_scale=1000.0)
+    point = {"phiBox": complex(2e-6, 1e-14), "uphi_13": complex(1e-9, 1e-9)}
+    with caplog.at_level(logging.WARNING, logger="smefit.rge.runner"):
+        result = rge.map_to_smefit(point, 500.0)
+
+    assert result["OpBox"] == pytest.approx(2.0)
+    assert "imaginary" not in caplog.text
+
+
+def test_map_to_smefit_warns_imaginary_once_per_origin(caplog):
+    rge = RGE(["OpBox"], init_scale=1000.0)
+    point = {"phiBox": complex(1e-6, 1e-7)}
+    with caplog.at_level(logging.DEBUG, logger="smefit.rge.runner"):
+        for scale in (100.0, 200.0):
+            rge.map_to_smefit(point, scale, origin="Running OpBox")
+
+    imaginary = [r for r in caplog.records if "imaginary parts" in r.getMessage()]
+    assert [r.levelno for r in imaginary] == [logging.WARNING, logging.DEBUG]
 
 
 def test_clone_runner_keeps_settings_and_sorts_names():
@@ -685,6 +714,17 @@ def test_short_running_still_reports_flavour_breaking(caplog):
     with caplog.at_level(logging.WARNING, logger="smefit.rge.runner"):
         rge.RGEmatrix(900)
     assert "Running Oeb to 900 GeV" in caplog.text and "Opdi (100.0%)" in caplog.text
+
+
+@pytest.mark.slow
+def test_rge_matrix_full_yukawa(caplog):
+    """Regression for #149: with yukawa: full the CKM phase makes the running
+    complex, but only on flavour off-diagonal entries SMEFiT does not read."""
+    rge = RGE(["OpG"], init_scale=1000.0, yukawa="full")
+    with caplog.at_level(logging.WARNING, logger="smefit.rge.runner"):
+        result = rge.RGEmatrix(200.0)
+    assert result.loc["OpG", "OpG"] != 0.0
+    assert "imaginary" not in caplog.text
 
 
 @pytest.mark.slow

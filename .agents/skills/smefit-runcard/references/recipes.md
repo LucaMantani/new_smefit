@@ -455,7 +455,8 @@ actions_:
 
 `fits:` loads finished fit directories, so a runcard can report on them without
 refitting anything — no `datasets`, `coefficients` or covariance flags needed.
-Template: `posterior_correlations.yaml`.
+Template: `report_from_fit.yaml`, which holds every report below, each explained;
+delete the sections you do not need.
 
 ```yaml
 fits:
@@ -494,7 +495,7 @@ actions_:
 each, so it goes inside `{@with fits@}`. `plot_posterior_histograms_comparison`
 overlays **every fit under `fits:`** in its own colour — one figure for the
 whole list, so it is called plainly. One runcard can do both.
-Template: `posterior_histograms.yaml`.
+Template: `report_from_fit.yaml`.
 
 ```yaml
 fits:
@@ -584,7 +585,7 @@ ordinary ones — `plot_coefficient_bounds`, `coefficient_bounds_table`,
 `plot_posterior_histograms`, `plot_posterior_contours`,
 `plot_posterior_correlations`, `fisher_diagonals_normalised`,
 `plot_fisher_diagonals_heatmap` — now with one row (or panel) per component.
-Template: `pca_posterior.yaml`.
+Template: `report_from_fit.yaml` (part 3).
 
 ```yaml
 fits:
@@ -640,7 +641,7 @@ actions_:
 
 `coefficient_bounds_table` tabulates, per fit, the confidence bounds of every
 free coefficient. Template:
-`coefficient_bounds_table.yaml`.
+`report_from_fit.yaml`.
 
 ```yaml
 template_text: |

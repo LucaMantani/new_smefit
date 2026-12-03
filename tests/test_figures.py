@@ -830,8 +830,10 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
 
     from smefit.api import smefitAPI
 
-    template = Path(__file__).parents[1] / "template_runcards/posterior_histograms.yaml"
+    template = Path(__file__).parents[1] / "template_runcards/report_from_fit.yaml"
     runcard = yaml.safe_load(template.read_text())
+    # only for write_dataset_table: not needed here
+    runcard.pop("fit")
     template_text = runcard.pop("template_text")
     assert "{@plot_posterior_histograms_comparison@}" in template_text
     assert "{@with fits@}" in template_text
@@ -1430,8 +1432,10 @@ def test_plot_mass_reach_graph_resolves(tmp_path):
 
     from smefit.api import smefitAPI
 
-    template = Path(__file__).parents[1] / "template_runcards/mass_reach_plot.yaml"
+    template = Path(__file__).parents[1] / "template_runcards/report_from_fit.yaml"
     runcard = yaml.safe_load(template.read_text())
+    # only for write_dataset_table: not needed here
+    runcard.pop("fit")
     template_text = runcard.pop("template_text")
     assert "{@plot_mass_reach_comparison@}" in template_text
     assert "{@plot_mass_reach@}" in template_text

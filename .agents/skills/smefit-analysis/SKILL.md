@@ -96,11 +96,11 @@ in a `{@with fits@}`…`{@endwith@}` block — `{@fit@}` heads each section with
 the fit's name, without which the report gives no clue which output belongs to
 which fit. `plot_posterior_correlations` is the action, drawing the posterior
 correlations of each fit's free coefficients. Template:
-`posterior_correlations.yaml`. `plot_posterior_histograms` draws one fit's
+`report_from_fit.yaml`. `plot_posterior_histograms` draws one fit's
 marginal posteriors the same way, one panel per free or constrained
 coefficient, and `plot_posterior_histograms_comparison` takes the whole list at
 once and overlays every fit's — called plainly, outside `{@with fits@}`. One
-runcard can do both. Template: `posterior_histograms.yaml`.
+runcard can do both. Template: `report_from_fit.yaml`.
 
 Any action that would otherwise need the fit's setup — Fisher and global
 information, PCA, … — runs on finished fits under the `fitcontext` namespace:
@@ -129,7 +129,7 @@ coefficient — a prior with `low: 0` or `high: 0` — the region is pinned at 0
 rather than leaking past it; no other prior edge is a bound, and neither a
 whitened fit (its stored priors are not physical) nor a `bayesian_update` (its
 stored prior is the previous posterior, not the base prior) has one. Template:
-`coefficient_bounds_table.yaml`. In Python the same numbers are
+`report_from_fit.yaml`. In Python the same numbers are
 `Fit.from_folder(path).confidence_bounds(95, "hdi")` →
 `{coeff: [(low, high), ...]}` (always one interval for `eti`;
 several pieces, joined by `∪` in the table, for a multimodal `hdi` region).

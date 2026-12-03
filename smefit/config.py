@@ -541,9 +541,9 @@ class smefitConfig(Config):
     ):
         """Load and wrap external chi2 modules into Chi2 objects.
 
-        ``None`` when the runcard has no ``external_chi2:`` block -- legitimate 
-        reason for a none. The default lives on ``external_chi2`` and not on 
-        the consumers' ``ext_chi2_func``: there, reportengine would swallow any 
+        ``None`` when the runcard has no ``external_chi2:`` block -- legitimate
+        reason for a none. The default lives on ``external_chi2`` and not on
+        the consumers' ``ext_chi2_func``: there, reportengine would swallow any
         ``KeyError`` raised while loading and build the wrong chi2.
         """
         if external_chi2 is None:

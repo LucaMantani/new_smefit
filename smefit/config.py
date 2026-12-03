@@ -566,12 +566,19 @@ class smefitConfig(Config):
 
         A runcard may define `external_chi2` with no `datasets:` at all, in
         which case the fit runs on the external likelihoods alone.
+
+        An entry without `path` is refused here so the error points at the
+        runcard.
         """
         cleaned = {}
         for name, cfg in external_chi2.items():
             entry = dict(cfg)
-            if "path" in entry:
-                entry["path"] = resolve_path(entry["path"])
+            if "path" not in entry:
+                raise ConfigError(
+                    f"external_chi2 entry '{name}' has no 'path' to the Python "
+                    "module defining the class."
+                )
+            entry["path"] = resolve_path(entry["path"])
             if "max_scale" in entry:
                 entry["max_scale"] = self.parse_max_scale(entry["max_scale"])
             cleaned[name] = entry
@@ -580,11 +587,19 @@ class smefitConfig(Config):
     def produce_ext_chi2_func(
         self,
         coefficients: CoefficientGroup,
-        external_chi2: Mapping[str, Mapping[str, Any]],
+        external_chi2: Mapping[str, Mapping[str, Any]] | None = None,
         rge: Mapping[str, Any] | None = None,
         max_scale: int | float | None = None,
-    ) -> list[Chi2]:
-        """Load and wrap external chi2 modules into Chi2 objects."""
+    ) -> list[Chi2] | None:
+        """Load and wrap external chi2 modules into Chi2 objects.
+
+        ``None`` when the runcard has no ``external_chi2:`` block -- legitimate
+        reason for a none. The default lives on ``external_chi2`` and not on
+        the consumers' ``ext_chi2_func``: there, reportengine would swallow any
+        ``KeyError`` raised while loading and build the wrong chi2.
+        """
+        if external_chi2 is None:
+            return None
         return load_external_chi2(
             external_chi2, coefficients, rge_dict=rge, max_scale=max_scale
         )
@@ -672,16 +687,20 @@ class smefitConfig(Config):
 
     def produce_chi2(
         self,
+        ext_chi2_func: Sequence[Chi2] | None,
         eft_model: EFTModel | None = None,
         data: DataGroup | None = None,
         fit_covmat: jnp.ndarray | None = None,
-        ext_chi2_func: Sequence[Chi2] | None = None,
         coefficients: CoefficientGroup | None = None,
     ) -> Chi2:
         """Produce the chi2 function, optionally combining with external chi2s.
 
         When no datasets are provided, base chi2 is skipped and only external
         contributions are summed.
+
+        ``ext_chi2_func`` has no default, unlike the other inputs, for the
+        reason given in :meth:`produce_ext_chi2_func`: with one, a module that
+        fails to load would be dropped from the likelihood without a word.
         """
         return self._build_chi2_impl(
             eft_model, data, fit_covmat, ext_chi2_func, coefficients
@@ -689,15 +708,19 @@ class smefitConfig(Config):
 
     def produce_datasets_chi2(
         self,
+        ext_chi2_func: Sequence[Chi2] | None,
         eft_model: EFTModel | None = None,
         data: DataGroup | None = None,
         fit_covmat: jnp.ndarray | None = None,
-        ext_chi2_func: Sequence[Chi2] | None = None,
     ) -> list[Chi2]:
         """Produce a list of per-dataset chi2 objects.
 
         Regular datasets each get their own chi2 (diagonal block of fit_covmat).
         External chi2 contributions are appended as individual entries.
+
+        ``ext_chi2_func`` has no default, unlike the other inputs, for the
+        reason given in :meth:`produce_ext_chi2_func`: with one, a module that
+        fails to load would be dropped from the likelihood without a word.
         """
 
         chi2_list = build_datasets_chi2(eft_model, data, fit_covmat)
@@ -1366,24 +1389,36 @@ class smefitConfig(Config):
     def produce_individual_ext_chi2_func(
         self,
         individual_coefficients: CoefficientGroup,
-        external_chi2: Mapping[str, Mapping[str, Any]],
+        external_chi2: Mapping[str, Mapping[str, Any]] | None = None,
         rge: Mapping[str, Any] | None = None,
         max_scale: int | float | None = None,
-    ) -> list[Chi2]:
-        """Load and wrap external chi2 modules for a single-free-parameter individual fit."""
+    ) -> list[Chi2] | None:
+        """Load and wrap external chi2 modules for a single-free-parameter individual fit.
+
+        ``None`` without an ``external_chi2:`` block; see
+        :meth:`produce_ext_chi2_func` for why the default lives here.
+        """
+        if external_chi2 is None:
+            return None
         return load_external_chi2(
             external_chi2, individual_coefficients, rge_dict=rge, max_scale=max_scale
         )
 
     def produce_individual_chi2(
         self,
+        individual_ext_chi2_func: Sequence[Chi2] | None,
         individual_eft_model: EFTModel | None = None,
         data: DataGroup | None = None,
         fit_covmat: jnp.ndarray | None = None,
-        individual_ext_chi2_func: Sequence[Chi2] | None = None,
         individual_coefficients: CoefficientGroup | None = None,
     ) -> Chi2:
-        """Produce chi2 for a single-free-parameter individual fit."""
+        """Produce chi2 for a single-free-parameter individual fit.
+
+        ``individual_ext_chi2_func`` has no default, unlike the other inputs,
+        for the reason given in :meth:`produce_individual_ext_chi2_func`: with
+        one, a module that fails to load would be dropped from the likelihood
+        without a word.
+        """
         return self._build_chi2_impl(
             individual_eft_model,
             data,
@@ -1463,16 +1498,20 @@ class smefitConfig(Config):
     def produce_individual_mass_ext_chi2_func(
         self,
         coefficients: CoefficientGroup,
-        external_chi2: Mapping[str, Mapping[str, Any]],
         individual_mass_scale: int | float,
+        external_chi2: Mapping[str, Mapping[str, Any]] | None = None,
         rge: Mapping[str, Any] | None = None,
         max_scale: int | float | None = None,
-    ) -> list[Chi2]:
+    ) -> list[Chi2] | None:
         """Load external chi2 for a single mass scan point with init_scale overridden.
 
         Same TeV (scan point) -> GeV (``init_scale``) conversion as
-        :meth:`produce_individual_mass_rge_matrix`.
+        :meth:`produce_individual_mass_rge_matrix`. ``None`` without an
+        ``external_chi2:`` block; see :meth:`produce_ext_chi2_func` for why the
+        default lives here.
         """
+        if external_chi2 is None:
+            return None
         rge_dict = dict(rge) if rge is not None else None
         if rge_dict is not None:
             # 1e3 converts the scan point from TeV to GeV
@@ -1483,12 +1522,18 @@ class smefitConfig(Config):
 
     def produce_individual_mass_chi2(
         self,
+        individual_mass_ext_chi2_func: Sequence[Chi2] | None,
         individual_mass_eft_model: EFTModel | None = None,
         data: DataGroup | None = None,
         fit_covmat: jnp.ndarray | None = None,
-        individual_mass_ext_chi2_func: Sequence[Chi2] | None = None,
     ) -> Chi2:
-        """Produce the total chi2 for a single mass scan point."""
+        """Produce the total chi2 for a single mass scan point.
+
+        ``individual_mass_ext_chi2_func`` has no default, unlike the other
+        inputs, for the reason given in
+        :meth:`produce_individual_mass_ext_chi2_func`: with one, a module that
+        fails to load would be dropped from the likelihood without a word.
+        """
         return self._build_chi2_impl(
             individual_mass_eft_model,
             data,

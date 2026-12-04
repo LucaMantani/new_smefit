@@ -1,7 +1,7 @@
 # Catalogue of plots and tables
 
 Every figure on this page was made by SMEFiT from the fits of the
-[tutorial](../tutorial/tutorial.md). Actions whose names end in `_comparison`
+[tutorial](../tutorial/index.md). Actions whose names end in `_comparison`
 take the whole `fits:` list. The others take one fit, inside
 `{@with fits@}` ([](reports.md)). [](../reference/actions.md) gives the full
 signature of each action, and every keyword in it can be set from the runcard.
@@ -58,7 +58,7 @@ signature of each action, and every keyword in it can be set from the runcard.
 
 `plot_mass_reach` / `plot_mass_reach_comparison`
 : the scale $\Lambda/\sqrt{|c_i|}$ probed for each coefficient, computed from the
-  half-width of its credible interval ([](statistics.md)). Template:
+  half-width of its credible interval ([](statistics.rst)). Template:
   `mass_reach_plot.yaml`.
 
 ```{image} figures/mass_reach_comparison.png
@@ -88,7 +88,7 @@ signature of each action, and every keyword in it can be set from the runcard.
 
 ## Sensitivity: Fisher information and PCA
 
-[](statistics.md) defines these quantities. They need a likelihood: use them
+[](statistics.rst) defines these quantities. They need a likelihood: use them
 under `fitcontext`, or with the report runcard's own datasets and
 coefficients.
 

@@ -62,7 +62,7 @@ Install SMEFiT, point it at the database and run a first fit in a few minutes.
 :::
 
 :::{grid-item-card} {octicon}`mortar-board` Tutorial
-:link: tutorial/tutorial
+:link: tutorial/index
 :link-type: doc
 Constrain four-fermion operators with top-quark data, from a linear analytic
 fit to a quadratic nested-sampling fit.
@@ -108,7 +108,7 @@ with effective field theories*, T. Giani, G. Magni, J. Rojo
 :hidden:
 
 getting_started/index
-Tutorial <tutorial/tutorial>
+Tutorial <tutorial/index>
 inputs/index
 running/index
 reports/index

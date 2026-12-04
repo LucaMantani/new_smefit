@@ -131,7 +131,7 @@ or at the baseline point with `gradient_descent_settings: {sm_solution: True}`
 ## A fit in its principal components: `pcabasis`
 
 Nested inside `fitcontext`, `pcabasis` rotates a fit into the principal
-components of its own Fisher matrix ([](statistics.md)). The ordinary actions
+components of its own Fisher matrix ([](statistics.rst)). The ordinary actions
 then report on the components instead of the coefficients:
 
 ```yaml
@@ -170,7 +170,7 @@ of one report agree:
 : the credible levels, in percent.
 
 `interval_types: [eti, hdi]`
-: equal-tailed and/or highest-density intervals ([](statistics.md)).
+: equal-tailed and/or highest-density intervals ([](statistics.rst)).
 
 `round_val: 3`
 : the number of decimals in tables.

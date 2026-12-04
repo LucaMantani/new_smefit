@@ -97,7 +97,7 @@ open my_report/index.html
 
 ## Next steps
 
-- Work through the [tutorial](../tutorial/tutorial.md).
+- Work through the [tutorial](../tutorial/index.md).
 - Read [](../running/runcards.md) and [](../running/fits.md) to choose datasets,
   coefficients and a fitting method.
 - Look up datasets and operators in the database: [](../inputs/database.md).

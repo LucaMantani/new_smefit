@@ -73,7 +73,7 @@ myst_enable_extensions = [
 myst_heading_anchors = 3
 # The included skill references start at "#" and jump heading levels; that is
 # their format, not a mistake in the page that includes them.
-suppress_warnings = ["myst.header", "myst.xref_missing"]
+suppress_warnings = ["myst.header"]
 
 # -- Bibliography ------------------------------------------------------------
 

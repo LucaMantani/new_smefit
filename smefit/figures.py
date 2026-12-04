@@ -9,6 +9,7 @@ import logging
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -16,12 +17,14 @@ import scipy.stats
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.patches import Ellipse, Patch
+from matplotlib.patches import Ellipse, Patch, StepPatch
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
 
+from smefit.core import DataGroup
 from smefit.credible_intervals import bounds_settings
 from smefit.fit_result import Fit, FitNode, FitResult
+from smefit.model import EFTModel
 from smefit.pca import PCA
 from smefit.plot_utils import rescale_exponents, select_params, set_plot_style
 
@@ -1457,6 +1460,213 @@ def plot_posterior_contours_comparison(
     :func:`plot_posterior_contours`.
     """
     return _posterior_contours(fits, latex_label, params_to_plot, bounds_levels, hatch)
+
+
+def _stairs_band(
+    axis: Axes, low: np.ndarray, high: np.ndarray, edges: np.ndarray, **kwargs: Any
+) -> StepPatch:
+    """Fill between *low* and *high*, constant across each bin."""
+    return axis.stairs(high, edges, baseline=low, fill=True, linewidth=0, **kwargs)
+
+
+@figuregen
+def plot_data_theory_comparison(
+    fit: FitNode,
+    data: DataGroup,
+    eft_model: EFTModel,
+    fit_covmat: jnp.ndarray,
+    best_fit_point: jnp.ndarray,
+    latex_label: Callable,
+    use_theory_covmat: bool = False,
+) -> Iterator[tuple[Figure, str]]:
+    """Compare the data with the SM and with the EFT at a fit's posterior.
+
+    Yields one ``(figure, dataset_name)`` per dataset of the fit. Meant for
+    ``fits::fitcontext``, where ``data``, ``eft_model``, ``fit_covmat``,
+    ``best_fit_point`` and ``use_theory_covmat`` are the fit's own (see
+    ``produce_fitcontext``). The
+    upper panel shows
+
+    - the measurements, with the total experimental uncertainty as error bar
+      (statistical and every systematic, correlated or not, in quadrature —
+      the diagonal of the experimental covmat);
+    - the SM prediction, banded by its theory uncertainty (the diagonal of the
+      theory covmat), whether or not ``use_theory_covmat`` puts it in the fit;
+    - the EFT prediction at the fit's best-fit point, banded by the 16th to
+      84th percentiles of the predictions over the posterior, with the theory
+      uncertainty sampled in when the fit was run with ``use_theory_covmat``
+      (see :meth:`smefit.model.EFTModel.posterior_predictive`). With quadratic
+      corrections the band need not be symmetric about the best fit, nor even
+      contain it.
+
+    The predictions are drawn constant across each bin. The lower panel shows
+    the same, divided by the SM. The legend gives the :math:`\\chi^2` per
+    data point of the SM and of the EFT best fit.
+
+    A runcard listing several ``fits`` overlays nothing: it gets one set of
+    figures per fit, named after it.
+
+    Parameters
+    ----------
+    fit : smefit.fit_result.Fit
+        A previously run joint fit, loaded from disk; its posterior samples
+        make the EFT band.
+    data : smefit.core.DataGroup
+        The fit's data.
+    eft_model : smefit.model.EFTModel
+        The model the fit was run with.
+    fit_covmat : jnp.ndarray, shape (n_data, n_data)
+        The fit's covariance. Each dataset's :math:`\\chi^2` is taken over its
+        diagonal block, so it follows ``use_t0`` and ``use_theory_covmat`` as
+        the fit did, with correlations across datasets ignored. It is
+        evaluated on the predictions drawn: the EFT at the best fit and the SM
+        prediction itself.
+    best_fit_point : jnp.ndarray
+        The fit's best-fit values of the free coefficients, in
+        ``eft_model.coefficients.free_names`` order.
+    latex_label : Callable[[str], str]
+        Writes a name in LaTeX (the ``latex_label`` resource); titles each
+        figure with its dataset.
+    use_theory_covmat : bool, optional
+        Whether the fit's likelihood included the theory covmat. If so, each
+        posterior sample gets a draw of the theory uncertainty
+        (``theory.sm_covmat``) in the EFT band, as it got one in the fit.
+
+    Raises
+    ------
+    ValueError
+        If the fit stored no posterior samples. A fit run one coefficient at a
+        time has no joint posterior either, and ``fitcontext`` refuses it.
+    """
+    theory = eft_model.theory
+    # fitcontext refuses individual fits
+    assert isinstance(fit.fit_results, FitResult)
+    try:
+        posterior = fit.fit_results.posterior_array(eft_model.coefficients.free_names)
+    except ValueError as e:
+        raise ValueError(f"Fit '{fit.fit_name}': {e}") from e
+
+    set_plot_style()
+
+    eft_best = np.asarray(eft_model.forward_map(best_fit_point))
+    noise_covmat = theory.sm_covmat if use_theory_covmat else None
+    eft_samples = np.asarray(eft_model.posterior_predictive(posterior, noise_covmat))
+    eft_low, eft_high = np.percentile(eft_samples, [16, 84], axis=0)
+    sm = np.asarray(theory.sm_pred)
+    sm_err = np.sqrt(np.diag(np.asarray(theory.sm_covmat)))
+    cv = np.asarray(data.cv)
+    exp_err = np.sqrt(np.diag(np.asarray(data.exp_covmat)))
+    fit_covmat = np.asarray(fit_covmat)
+
+    def chi2_label(prediction: np.ndarray, idx: slice, ndata: int) -> str:
+        residuals = cv[idx] - prediction[idx]
+        chi2 = residuals @ np.linalg.solve(fit_covmat[idx, idx], residuals)
+        return r"\chi^2/N_{{\rm dat}} = {:.2f}".format(chi2 / ndata)
+
+    offset = 0
+    for name, ndata in zip(data.names, data.ndata_list):
+        idx = slice(offset, offset + ndata)
+        offset += ndata
+        x = np.arange(1, ndata + 1)
+        sm_chi2 = chi2_label(sm, idx, ndata)
+        eft_chi2 = chi2_label(eft_best, idx, ndata)
+        has_th_err = bool(sm_err[idx].any())
+
+        # a bare Figure, not plt.subplots: pyplot keeps every figure it makes
+        # open, and a generator yields one per dataset
+        fig = Figure(figsize=(max(7, ndata * 0.4), 7), layout="constrained")
+        ax, ax_ratio = fig.subplots(
+            2,
+            1,
+            sharex=True,
+            gridspec_kw={"height_ratios": [3, 1], "hspace": 0.05},
+        )
+        # The theory is drawn across its whole bin, a central line over its
+        # band; the data are points on top. The gids name each artist, which is
+        # how the tests find them.
+        edges = np.arange(0.5, ndata + 1.5)
+        for axis, norm in ((ax, 1.0), (ax_ratio, sm[idx])):
+            sm_band = (
+                _stairs_band(
+                    axis,
+                    (sm[idx] - sm_err[idx]) / norm,
+                    (sm[idx] + sm_err[idx]) / norm,
+                    edges,
+                    color="C0",
+                    alpha=0.3,
+                    zorder=2,
+                    gid="sm_band",
+                )
+                if has_th_err
+                else None
+            )
+            # baseline=None: an unfilled stairs otherwise closes down to zero
+            # at both ends of the axis
+            sm_line = axis.stairs(
+                sm[idx] / norm,
+                edges,
+                baseline=None,
+                color="C0",
+                linewidth=1.5,
+                zorder=3,
+                gid="sm",
+            )
+            eft_band = _stairs_band(
+                axis,
+                eft_low[idx] / norm,
+                eft_high[idx] / norm,
+                edges,
+                color="C1",
+                alpha=0.3,
+                zorder=2.1,
+                gid="eft_band",
+            )
+            eft_line = axis.stairs(
+                eft_best[idx] / norm,
+                edges,
+                baseline=None,
+                color="C1",
+                linewidth=1.5,
+                zorder=3.1,
+                gid="eft",
+            )
+            data_points = axis.errorbar(
+                x,
+                cv[idx] / norm,
+                # an error must stay positive when divided by a negative SM
+                yerr=exp_err[idx] / np.abs(norm),
+                fmt="o",
+                color="black",
+                markersize=4,
+                capsize=3,
+                elinewidth=1,
+                zorder=4,
+            )
+            axis.grid(alpha=0.3)
+
+        # Each theory entry pairs a line with its band.
+        handles_labels = [
+            (
+                (sm_band, sm_line) if has_th_err else sm_line,
+                rf"$\mathrm{{SM}},\ {sm_chi2}$",
+            ),
+            (
+                (eft_band, eft_line),
+                # the fit's label is the runcard's, already LaTeX or plain text
+                rf"{fit.plot_label}, ${eft_chi2}$",
+            ),
+            (data_points, r"$\mathrm{Data,\ stat.} + \mathrm{syst.}$"),
+        ]
+        ax.legend(*zip(*handles_labels), fontsize=12)
+
+        ax.set_title(latex_label(name), fontsize=18)
+        ax.set_ylabel(r"$\mathrm{Observable}$", fontsize=16)
+        ax_ratio.axhline(1.0, color="black", linewidth=0.8, linestyle="--")
+        ax_ratio.set_ylabel(r"$\mathrm{Ratio\ to\ SM}$", fontsize=16)
+        ax_ratio.set_xlabel(r"$\mathrm{Bin}$")
+        ax_ratio.set_xticks(x)
+        ax_ratio.set_xlim(edges[0], edges[-1])
+        yield fig, name
 
 
 @figure

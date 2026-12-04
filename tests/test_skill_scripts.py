@@ -760,6 +760,15 @@ def test_action_checks_see_through_arguments_and_namespaces(tmp_path):
     assert "requires a 'template_text'" in out
 
 
+def test_more_than_one_fit_action_is_rejected(tmp_path):
+    """Each fit action writes fit_results.json, so smefit rejects a second."""
+    code, out = validate(
+        tmp_path, actions_=["run_analytic_fit", "run_individual_analytic_fits"]
+    )
+    assert code == 1, out
+    assert "runs 2 fits" in out
+
+
 def test_missing_actions_is_rejected(tmp_path):
     code, out = validate(tmp_path, actions_=None)
     assert code == 1, out

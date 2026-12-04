@@ -40,6 +40,10 @@ SAMPLER_BLOCKS = {
 # prior of a Bayesian update cannot provide.
 ULTRANEST_ACTIONS = ("run_ultranest_fit", "run_individual_ultranest_fits")
 
+# Fit actions, named as smefit.fit_result._parse_fit_action expects. Each writes
+# <output_path>/fit_results.json, so smefit rejects a runcard with two.
+FIT_ACTION_RE = re.compile(r"^run_(individual_)?.+_fits?$")
+
 # Actions that report on fits read back off disk, so a runcard running only
 # these needs no fit setup of its own. Taken from runcard-keys.json when it is
 # there; this is the fallback.
@@ -585,6 +589,17 @@ def check_actions(runcard, rep, nonlinear_exprs=()):
     if not isinstance(actions, list):
         rep.error("actions_: must be a list")
         return
+    fit_actions = [
+        action_name(entry)
+        for entry in actions
+        if FIT_ACTION_RE.match(action_name(entry))
+    ]
+    if len(fit_actions) > 1:
+        rep.error(
+            f"actions_: runs {len(fit_actions)} fits ({', '.join(fit_actions)}) — "
+            "each writes <output_path>/fit_results.json, so smefit rejects a "
+            "runcard running more than one; use one runcard per fit"
+        )
     for entry in actions:
         action = action_name(entry)
         block = SAMPLER_BLOCKS.get(action)

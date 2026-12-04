@@ -2146,14 +2146,9 @@ def _plot_comparison(
 ):
     """plot_data_theory_comparison with the inputs fitcontext would give it.
 
-    *use_theory_covmat* rebuilds the model with the theory uncertainty in it,
-    as produce_eft_model does for a fit run with it. The best-fit point is the
-    fit's, in free-coefficient order, as produce_fitcontext builds it.
+    The best-fit point is the fit's, in free-coefficient order, as
+    produce_fitcontext builds it.
     """
-    if use_theory_covmat:
-        eft_model = EFTModel(
-            theory, coefficients, eft_model.use_quad, use_theory_covmat=True
-        )
     best_fit_point = jnp.array(
         [fit.fit_results.best_fit_point[name] for name in coefficients.free_names]
     )
@@ -2164,6 +2159,7 @@ def _plot_comparison(
         fit_covmat,
         best_fit_point,
         latex_label or make_latex_label(),
+        use_theory_covmat,
     )
 
 

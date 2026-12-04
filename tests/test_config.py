@@ -24,7 +24,6 @@ from smefit.core import (
     Theory,
     TheoryGroup,
 )
-from smefit.fit_result import Fit
 from smefit.latex_labels import default_latex_labels
 from smefit.model import EFTModel
 from smefit.priors import Prior
@@ -1666,11 +1665,3 @@ def test_parse_fit_loads_a_single_fit(cfg, tmp_path):
     fit = cfg.parse_fit({"name": "fit_a", "path": str(tmp_path)})
 
     assert fit.fit_name == "fit_a"
-
-
-def test_produce_eft_model_carries_use_theory_covmat(theory_a):
-    cg = CoefficientGroup([Coefficient(name="OpA", free=True)])
-    model = smefitConfig.produce_eft_model(
-        MagicMock(), TheoryGroup([theory_a]), cg, None, use_theory_covmat=True
-    )
-    assert model.use_theory_covmat

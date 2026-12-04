@@ -46,7 +46,7 @@ and then use them in runcards the same way:
 - `datasets` (consumed by `data`, `data_groups`, `prior`, `scale_masks`, `theory`)
 - `use_quad` — default: `False` (consumed by `eft_model`, `individual_eft_model`, `individual_mass_eft_model`)
 - `use_t0` — default: `False` (consumed by `fit_covmat`)
-- `use_theory_covmat` — default: `False` (consumed by `eft_model`, `fit_covmat`, `pseudodata`)
+- `use_theory_covmat` — default: `False` (consumed by `fit_covmat`, `pseudodata`)
 
 Notes:
 
@@ -461,7 +461,7 @@ which runcard keys each action ultimately needs.
 - `data`(datasets, data_path, scale_masks) — Produce data group object, cut to ``scale_masks``.
 - `data_groups`(datasets, external_chi2) — Build data_groups from inline group: keys on datasets and external chi2s.
 - `datasets_chi2`(eft_model, data, fit_covmat, ext_chi2_func) — Produce a list of per-dataset chi2 objects.
-- `eft_model`(theory, coefficients, rge_matrix, use_quad, use_theory_covmat) — Produce EFT model mapping coefficients to theory predictions.
+- `eft_model`(theory, coefficients, rge_matrix, use_quad) — Produce EFT model mapping coefficients to theory predictions.
 - `ext_chi2_func`(coefficients, external_chi2, rge, max_scale) — Load and wrap external chi2 modules into Chi2 objects.
 - `fit_covmat`(data, theory, use_t0, use_theory_covmat) — Produce the covariance matrix to be used in the fit.
 - `fitcontext`(fit) — The setup of a fit already run, as a namespace: ``fits::fitcontext``.

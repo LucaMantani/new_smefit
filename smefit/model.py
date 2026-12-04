@@ -44,27 +44,12 @@ class BaseModel(ABC):
 
 
 class EFTModel(BaseModel):
-    """EFT model mapping Wilson coefficients to theory predictions.
+    """EFT model mapping Wilson coefficients to theory predictions."""
 
-    ``use_theory_covmat`` says whether the theory uncertainty
-    (``theory.sm_covmat``) is part of the model, as it is part of the
-    likelihood of a fit run with it. ``forward_map`` is the central
-    prediction either way; :meth:`posterior_predictive` samples the
-    uncertainty in when it is on.
-    """
-
-    def __init__(
-        self,
-        theory,
-        coefficients,
-        use_quad=False,
-        rge_matrix=None,
-        use_theory_covmat=False,
-    ):
+    def __init__(self, theory, coefficients, use_quad=False, rge_matrix=None):
         self.theory = theory
         self.coefficients = coefficients
         self.use_quad = use_quad
-        self.use_theory_covmat = use_theory_covmat
 
         if rge_matrix is not None:
             self._apply_rge(theory, rge_matrix)
@@ -189,20 +174,26 @@ class EFTModel(BaseModel):
         return predictions
 
     def posterior_predictive(
-        self, posterior: jnp.ndarray, seed: int = 0, batch_size: int = 256
+        self,
+        posterior: jnp.ndarray,
+        noise_covmat: jnp.ndarray | None = None,
+        seed: int = 0,
+        batch_size: int = 256,
     ) -> jnp.ndarray:
         """The model's prediction at every posterior sample.
 
         Each sample gives ``forward_map(c)``, plus a draw from
-        :math:`N(0, C_{\\rm th})` (``theory.sm_covmat``) when
-        ``use_theory_covmat`` is on.
+        :math:`N(0, C)` when a *noise_covmat* :math:`C` is given.
 
         Parameters
         ----------
         posterior : jnp.ndarray, shape (n_samples, n_free)
             One sample per row, in ``coefficients.free_names`` order.
+        noise_covmat : jnp.ndarray, shape (n_data, n_data), optional
+            Covariance of the noise added to each sample, such as the theory
+            covmat of a fit run with ``use_theory_covmat``. None adds none.
         seed : int, optional
-            Seed of the theory-uncertainty draws.
+            Seed of the noise draws.
         batch_size : int, optional
             Samples evaluated at once, to bound memory.
 
@@ -211,9 +202,9 @@ class EFTModel(BaseModel):
         jnp.ndarray, shape (n_samples, n_data)
         """
         predictions = jax.lax.map(self.forward_map, posterior, batch_size=batch_size)
-        if self.use_theory_covmat:
+        if noise_covmat is not None:
             predictions = predictions + gaussian_draws(
-                self.theory.sm_covmat, len(predictions), jax.random.PRNGKey(seed)
+                noise_covmat, len(predictions), jax.random.PRNGKey(seed)
             )
         return predictions
 

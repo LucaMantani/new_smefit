@@ -91,7 +91,7 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Plot the confidence bounds of one fit, one coefficient per row.
 - `plot_coefficient_bounds_comparison(fits, latex_label, params_to_plot=None, bounds_levels=None, interval_types=None, x_log=False, lin_thr=0.01, x_min=None, x_max=None, rescale_bounds=True)`
   - Overlay the confidence bounds of several fits, one coefficient per row.
-- `plot_data_theory_comparison(fit, data, eft_model, fit_covmat, best_fit_point, latex_label)`
+- `plot_data_theory_comparison(fit, data, eft_model, fit_covmat, best_fit_point, latex_label, use_theory_covmat=False)`
   - Compare the data with the SM and with the EFT at a fit's posterior.
 - `plot_fisher_diagonals_heatmap(fisher_diagonals_normalised, cmap='Blues', value_fmt='{:.1f}', colorbar=False)`
   - Plot the Fisher diagonals matrix as a heatmap.

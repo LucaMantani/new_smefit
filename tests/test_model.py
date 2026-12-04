@@ -101,32 +101,33 @@ def test_posterior_predictive_does_not_depend_on_the_batch_size(theory_a):
     )
 
 
-def test_posterior_predictive_samples_the_theory_error_when_it_is_in_the_model(
-    theory_a,
-):
-    """With use_theory_covmat, a posterior pinned at the SM spreads by the
-    theory covmat; without it, it stays at the SM."""
+def test_posterior_predictive_samples_the_noise_covmat(theory_a):
+    """With a noise covmat, a posterior pinned at the SM spreads by it;
+    without one, it stays at the SM."""
     cg = CoefficientGroup([_free("OpA")])
+    model = EFTModel(theory_a, cg)
     posterior = jnp.zeros((50_000, 1))
-    covmat = jnp.diag(jnp.array([0.01, 0.04, 0.09]))  # the fixture's
+    covmat = jnp.diag(jnp.array([0.01, 0.04, 0.09]))
 
-    plain = EFTModel(theory_a, cg).posterior_predictive(posterior)
+    plain = model.posterior_predictive(posterior)
     assert jnp.allclose(plain, theory_a.sm_pred)
 
-    model = EFTModel(theory_a, cg, use_theory_covmat=True)
-    predictions = np.asarray(model.posterior_predictive(posterior))
+    predictions = np.asarray(model.posterior_predictive(posterior, covmat))
     np.testing.assert_allclose(predictions.mean(axis=0), theory_a.sm_pred, atol=0.01)
     np.testing.assert_allclose(np.cov(predictions.T), covmat, atol=2e-3)
 
 
 def test_posterior_predictive_is_reproducible_and_seeded(theory_a):
     cg = CoefficientGroup([_free("OpA")])
-    model = EFTModel(theory_a, cg, use_theory_covmat=True)
+    model = EFTModel(theory_a, cg)
     posterior = jnp.zeros((10, 1))
+    covmat = theory_a.sm_covmat
 
-    first = model.posterior_predictive(posterior)
-    assert jnp.array_equal(first, model.posterior_predictive(posterior))
-    assert not jnp.array_equal(first, model.posterior_predictive(posterior, seed=1))
+    first = model.posterior_predictive(posterior, covmat)
+    assert jnp.array_equal(first, model.posterior_predictive(posterior, covmat))
+    assert not jnp.array_equal(
+        first, model.posterior_predictive(posterior, covmat, seed=1)
+    )
 
 
 # ---------------------------------------------------------------------------

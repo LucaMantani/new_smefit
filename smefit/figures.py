@@ -1431,13 +1431,20 @@ def _stairs_band(axis, low, high, edges, **kwargs):
 
 @figuregen
 def plot_data_theory_comparison(
-    fit, data, eft_model, fit_covmat, best_fit_point, latex_label
+    fit,
+    data,
+    eft_model,
+    fit_covmat,
+    best_fit_point,
+    latex_label,
+    use_theory_covmat=False,
 ):
     """Compare the data with the SM and with the EFT at a fit's posterior.
 
     Yields one ``(figure, dataset_name)`` per dataset of the fit. Meant for
-    ``fits::fitcontext``, where ``data``, ``eft_model``, ``fit_covmat`` and
-    ``best_fit_point`` are the fit's own (see ``produce_fitcontext``). The
+    ``fits::fitcontext``, where ``data``, ``eft_model``, ``fit_covmat``,
+    ``best_fit_point`` and ``use_theory_covmat`` are the fit's own (see
+    ``produce_fitcontext``). The
     upper panel shows
 
     - the measurements, with the total experimental uncertainty as error bar
@@ -1480,6 +1487,10 @@ def plot_data_theory_comparison(
     latex_label : Callable[[str], str]
         Writes a name in LaTeX (the ``latex_label`` resource); titles each
         figure with its dataset.
+    use_theory_covmat : bool, optional
+        Whether the fit's likelihood included the theory covmat. If so, each
+        posterior sample gets a draw of the theory uncertainty
+        (``theory.sm_covmat``) in the EFT band, as it got one in the fit.
 
     Raises
     ------
@@ -1496,7 +1507,8 @@ def plot_data_theory_comparison(
     set_plot_style()
 
     eft_best = np.asarray(eft_model.forward_map(best_fit_point))
-    eft_samples = np.asarray(eft_model.posterior_predictive(posterior))
+    noise_covmat = theory.sm_covmat if use_theory_covmat else None
+    eft_samples = np.asarray(eft_model.posterior_predictive(posterior, noise_covmat))
     eft_low, eft_high = np.percentile(eft_samples, [16, 84], axis=0)
     sm = np.asarray(theory.sm_pred)
     sm_err = np.sqrt(np.diag(np.asarray(theory.sm_covmat)))

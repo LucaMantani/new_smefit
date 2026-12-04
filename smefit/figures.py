@@ -1556,11 +1556,11 @@ def plot_data_theory_comparison(
     sm_err = np.sqrt(np.diag(np.asarray(theory.sm_covmat)))
     cv = np.asarray(data.cv)
     exp_err = np.sqrt(np.diag(np.asarray(data.exp_covmat)))
-    covmat = np.asarray(fit_covmat)
+    fit_covmat = np.asarray(fit_covmat)
 
     def chi2_label(prediction: np.ndarray, idx: slice, ndata: int) -> str:
         residuals = cv[idx] - prediction[idx]
-        chi2 = residuals @ np.linalg.solve(covmat[idx, idx], residuals)
+        chi2 = residuals @ np.linalg.solve(fit_covmat[idx, idx], residuals)
         return r"\chi^2/N_{{\rm dat}} = {:.2f}".format(chi2 / ndata)
 
     offset = 0

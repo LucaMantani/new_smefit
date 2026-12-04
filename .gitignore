@@ -213,3 +213,9 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Server credentials (see SERVER.md); never commit
+smefit_server_access.yaml
+
+# Editor settings
+.vscode/

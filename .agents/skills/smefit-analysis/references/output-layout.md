@@ -35,7 +35,8 @@
   rge_matrix.pkl          # RGE matrices per scale, saved when an rge block ran;
                           #  reusable via rge.rg_matrix in later runcards
   pseudodata/             # written by the write_pseudodata action
-    <dataset>.yaml        # projected commondata (+ theory JSON copies for _proj sets)
+    <dataset>.yaml        # projected commondata
+  pseudodata_theory/      # write_pseudodata: theory JSON copies for _proj sets
   dataset_table.tex       # write_dataset_table: LaTeX xltabular of the datasets
   dataset_table.bib       #  and the INSPIRE BibTeX it cites (only with
                           #  fetch_bibtex: true)

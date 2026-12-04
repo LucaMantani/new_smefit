@@ -1,0 +1,30 @@
+# SMEFiT tutorial — exercise 2: top-pair invariant-mass distributions
+# Paths use the prefixes defined by `smefit_setup_local` (.config/paths.yaml).
+data_path: smefit_database/commondata
+theory_path: smefit_database/theory
+
+# Covariance matrix: theory uncertainties and the t0 prescription
+use_theory_covmat: True
+use_t0: True
+
+# Order of the EFT expansion: False = O(1/Lambda^2), True = adds O(1/Lambda^4)
+use_quad: False
+
+datasets:
+  - {name: ATLAS_tt_13TeV_ljets_2016_Mtt, order: NLO_QCD, group: tt}
+  - {name: ATLAS_tt_8TeV_dilep_Mtt, order: NLO_QCD, group: tt}
+  - {name: ATLAS_tt_8TeV_ljets_Mtt, order: NLO_QCD, group: tt}
+  - {name: CMS_tt_13TeV_Mtt, order: NLO_QCD, group: tt}
+  - {name: CMS_tt_13TeV_dilep_2015_Mtt, order: NLO_QCD, group: tt}
+  - {name: CMS_tt_13TeV_dilep_2016_Mtt, order: NLO_QCD, group: tt}
+  - {name: CMS_tt_13TeV_ljets_2015_Mtt, order: NLO_QCD, group: tt}
+  - {name: CMS_tt_13TeV_ljets_2016_Mtt, order: NLO_QCD, group: tt}
+
+# The two four-fermion coefficients of the tutorial, in TeV^-2.
+# The prior is read only by the samplers (exercise 3): the analytic fit ignores it.
+coefficients:
+  O81qq: {free: True, prior: {dist: uniform, low: -5.0, high: 5.0}}
+  O83qq: {free: True, prior: {dist: uniform, low: -5.0, high: 5.0}}
+
+actions_:
+  - run_analytic_fit

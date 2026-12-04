@@ -1,0 +1,5 @@
+/* Wide tables (runcard keys, comparison tables) scroll instead of overflowing. */
+.bd-article table {
+  display: block;
+  overflow-x: auto;
+}

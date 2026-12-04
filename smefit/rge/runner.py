@@ -146,9 +146,9 @@ class RGE:
         self.accuracy = accuracy
         self.adm_QCD = adm_QCD
         self.yukawa = yukawa
-        # origins whose flavour-symmetry breaking was already warned about, so
-        # a dynamic-scale run warns once per operator, not once per scale
-        self._reported_breaking: set[str] = set()
+        # (kind, origin) pairs already warned about by map_to_smefit, so a
+        # dynamic-scale run warns once per operator, not once per scale
+        self._reported: set[tuple[str, str]] = set()
 
         if yukawa not in ALLOWED_YUKAWA:
             raise ValueError(f"Yukawa parameter not supported: {yukawa}")
@@ -256,12 +256,6 @@ class RGE:
                     if abs(value) > _SMALL_VALUE_THRESHOLD
                 }
 
-                # check that imaginary values are small
-                if any(abs(val.imag) > 1e-10 for val in wc_final_vals.values()):
-                    raise ValueError(
-                        f"Imaginary values in Wilson coefficient for operator {wc_name}."
-                    )
-
                 rge_matrix_dict[wc_name] = self.map_to_smefit(
                     wc_final_vals, scale, origin=f"Running {wc_name}"
                 )
@@ -347,15 +341,17 @@ class RGE:
         ----------
         wc_final_vals : Mapping[str, complex]
             Evolved Warsaw-basis coefficients in GeV^-2, as ``wilson`` returns
-            them. Only the real part is used.
+            them. Only the real part is used: a non-negligible imaginary part on
+            a coefficient the SMEFiT basis reads is warned about, one on any
+            other coefficient is dropped with it.
         scale : float
             Scale in GeV the values were evolved to; needed for the ``g_s``-dependent
             coefficient of ``OtG``.
         origin : str
-            What was evolved, named, with *scale*, in the warning logged when
-            the evolved point breaks the flavour symmetry of the SMEFiT basis.
-            The warning is logged once per *origin*; later scales breaking it
-            again are logged at DEBUG level.
+            What was evolved, named, with *scale*, in the warnings logged when
+            the evolved point breaks the flavour symmetry of the SMEFiT basis or
+            is complex where it reads it. Each warning is logged once per
+            *origin*; later scales hitting it again are logged at DEBUG level.
 
         Returns
         -------
@@ -365,22 +361,51 @@ class RGE:
         """
         wmap = warsaw_map(evolve_gs(scale))
         point = {wc: val.real for wc, val in wc_final_vals.items()}
-
+        where = f"{origin} to {scale:g} GeV"
         # callers cut values below _SMALL_VALUE_THRESHOLD first: a symmetric pair
         # straddling the cut keeps one component, a residual of about the cut
-        if broken := wmap.flavour_breaking(point, atol=2 * _SMALL_VALUE_THRESHOLD):
-            message = breaking_message(f"{origin} to {scale:g} GeV", broken)
-            if origin in self._reported_breaking:
-                _logger.debug(message)
-            else:
-                self._reported_breaking.add(origin)
-                _logger.warning(
-                    f"{message} Further scales breaking it are logged at DEBUG level."
-                )
+        atol = 2 * _SMALL_VALUE_THRESHOLD
+
+        if broken := wmap.flavour_breaking(point, atol=atol):
+            self._report_once(
+                ("breaking", origin), breaking_message(where, broken), "breaking it"
+            )
+
+        # With yukawa: full, the CKM phase makes some coefficients complex. Only
+        # warn when this hits a coefficient the SMEFiT basis actually uses.
+        read = [wc for wc in wmap.warsaw if wc in wc_final_vals]
+        size = max((abs(point[wc]) for wc in read), default=0.0)
+        if imaginary := {
+            wc: wc_final_vals[wc].imag
+            for wc in read
+            if abs(wc_final_vals[wc].imag) > atol + 1e-3 * size
+        }:
+            named = ", ".join(f"{wc} ({val:.3g})" for wc, val in imaginary.items())
+            self._report_once(
+                ("imaginary", origin),
+                f"{where} gives imaginary parts to Warsaw coefficients the SMEFiT "
+                f"basis reads, in GeV^-2: {named}; only the real parts are mapped back.",
+                "giving them",
+            )
 
         smefit_vals = wmap.to_smefit(point, warn=False)
         # 1e6 is to transform from GeV^-2 to TeV^-2
         return {op: 1e6 * val for op, val in smefit_vals.items()}
+
+    def _report_once(self, key: tuple[str, str], message: str, again: str) -> None:
+        """Warn *message* the first time *key* is seen, then log it at DEBUG level.
+
+        A dynamic-scale run maps the same running operator at many scales, so
+        each issue is warned about once per ``(kind, origin)`` *key*; *again*
+        completes "Further scales ... are logged at DEBUG level.".
+        """
+        if key in self._reported:
+            _logger.debug(message)
+        else:
+            self._reported.add(key)
+            _logger.warning(
+                f"{message} Further scales {again} are logged at DEBUG level."
+            )
 
     @property
     def all_ops(self) -> tuple[str, ...]:

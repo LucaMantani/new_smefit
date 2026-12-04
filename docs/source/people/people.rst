@@ -10,6 +10,7 @@ People
 - Marion Thomas
 - Eleni Vryonidou
 - Simone Tentori
+- Elie Hammou
 
 Former members
 ==============

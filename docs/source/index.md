@@ -4,8 +4,6 @@
 :alt: SMEFiT logo
 ```
 
-# SMEFiT
-
 SMEFiT is a Python framework for global analyses of particle physics data in the
 Standard Model Effective Field Theory (SMEFT). The SMEFT is a model-independent
 way to constrain, identify and parametrise deviations from the Standard Model
@@ -13,7 +11,7 @@ way to constrain, identify and parametrise deviations from the Standard Model
 powerful in a global analysis that combines the broadest possible set of
 measurements. Running such analyses is what SMEFiT is for.
 
-This is the documentation of the current implementation, a rewrite of SMEFiT
+This is the documentation of the current implementation,
 built on [JAX](https://docs.jax.dev) and
 [reportengine](https://github.com/NNPDF/reportengine):
 
@@ -102,14 +100,6 @@ When using the code, please cite:
 - *SMEFiT: a flexible toolbox for global interpretations of particle physics
   data with effective field theories*, T. Giani, G. Magni, J. Rojo
   {cite:p}`Giani:2023gfq`.
-
-An introductory overview of SMEFiT was presented at the following workshop:
-
-```{raw} html
-<video controls style="width:100%; max-width:700px; height:auto; display:block;">
-  <source src="https://indico.cern.ch/event/1587395/attachments/3142763/5578327/GMT20250924-120121_Recording_1920x1200.mp4" type="video/mp4">
-</video>
-```
 
 ```{toctree}
 :caption: Getting started

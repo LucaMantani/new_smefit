@@ -195,8 +195,8 @@ may also be a fit name or a directory, and one under `smefit_results/` is
 auto-downloaded from the server when missing.
 
 Contract for the class: constructor accepts `coefficients=`, `rge_dict=`, plus
-the extra keys verbatim; instance exposes `compute_chi2(coeffs)`, `num_data`,
-and `param_names`. To support an energy-scale cut, the constructor also takes
+the extra keys verbatim; instance exposes `compute_chi2(coeffs)` and an
+integer `num_data`. To support an energy-scale cut, the constructor also takes
 `max_scale=None` and applies it to its data. If the module's data is in
 commondata/theory files, load it through the API as a one-dataset runcard, and
 the cut is the one `datasets` get (see "Cutting data points above an energy

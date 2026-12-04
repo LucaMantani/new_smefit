@@ -1,0 +1,19 @@
+# SMEFiT tutorial — linear versus quadratic, combined dataset.
+fits:
+  - {name: combined, path: '.', label: '$\mathcal{O}(\Lambda^{-2})$', contours: gaussian}
+  - {name: combined_quad, path: '.', label: '$\mathcal{O}(\Lambda^{-4})$', contours: kde}
+
+bounds_levels: [68, 95]
+interval_types: [eti, hdi]
+
+template_text: |
+  # Exercise 3: quadratic corrections
+  ## Posterior contours
+  {@plot_posterior_contours_comparison@}
+  ## Marginal posteriors
+  {@plot_posterior_histograms_comparison@}
+  ## Bounds: equal-tailed and highest-density intervals
+  {@coefficient_bounds_comparison_table@}
+
+actions_:
+  - report(main=True)

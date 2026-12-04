@@ -42,6 +42,7 @@ def resolve_rge_matrices(
     Resolve the RGE matrices for the given list of scales, from cache or by computing them.
 
     For each scale in *scales* this function:
+
     - Returns a pandas DataFrame containing the RGE matrix for the requested
       coefficients in *coeff_list*.
     - Uses matrices from *rge_cache* when available.

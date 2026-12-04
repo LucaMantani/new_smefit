@@ -6,28 +6,43 @@ matrix:
 
     L(c) ~= L_SM + (dL/dc) . c
 
+making compute_chi2 a pure JAX function, fully JIT-compatible with both BlackJAX and
+UltraNest.
+
+rgevolve is used deliberately for the SMEFT -> WET matching instead of the
+``wilson``-based machinery in ``smefit.rge``: the latter is far too slow to run a
+fit with.
+
 Example runcard entry::
 
     external_chi2:
       SA_beta_decays:
         path: new_smefit/external_chi2/low_energy/superallowed_beta_decay.py
+        eta2_prefactor: 3.3e-4  # optional, default shown
+        eta3_prefactor: 8.0e-5  # optional, default shown
 """
 
+from __future__ import annotations
+
 import importlib.resources  # must precede rgevolve imports — Python 3.14 workaround
+import logging
+from typing import TYPE_CHECKING, Any, Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from rgevolve.tools.functions import get_wc_basis, run_and_match
 
-from smefit import log
-from smefit.rge.rge import RGE
+from smefit.rge import RGE
 
-_logger = log.logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from smefit.core import CoefficientGroup
+
+log = logging.getLogger(__name__)
 
 # Experimental Ft values (10^-3 s, 2010.13797), uncertainties, and Q-values (MeV,
 # https://journals.aps.org/prc/pdf/10.1103/PhysRevC.91.025501) per nucleus
-_NUCLEI = {
+_NUCLEI: dict[str, dict[str, float]] = {
     "10C": {"mean": 3075.7, "std": 4.4, "Q": 1.908, "delta_r": 8.999999999999999e-05},
     "14O": {"mean": 3070.2, "std": 1.9, "Q": 2.831, "delta_r": 7.666666666666667e-05},
     "22Mg": {"mean": 3076.2, "std": 7.0, "Q": 4.125, "delta_r": 6.666666666666667e-05},
@@ -59,9 +74,15 @@ _CONV = 1.519267e24
 _PREF = 4 * jnp.pi**3 * jnp.log(2.0) / (2 * (0.5109989e-3) ** 5)  # GeV^-1
 _GF = 1.16637859e-5  # GeV^-2
 
-# Default SMEFT scale used when the runcard has no rge block and no
-# starting_scale override.
+# Default SMEFT scale used when the runcard supplies neither an rge: block with
+# an init_scale nor a starting_scale override. Deliberately not RGE's own 1e3
+# default: it matches the old-format module in smefit_database.
 _DEFAULT_SCALE = 10000.0
+
+# Default prefactors of eta2 and eta3 in the nuisance shift of Ft (see
+# _chi2_smeft); the runcard overrides them with eta2_prefactor/eta3_prefactor.
+_DEFAULT_ETA2_PREFACTOR = 3.3e-4
+_DEFAULT_ETA3_PREFACTOR = 8.0e-5
 
 # Nuisance parameters of the beta-decay likelihood. They are ordinary runcard
 # coefficients but carry no SMEFT operator, so they are excluded from the RGE
@@ -77,11 +98,18 @@ _BD_PARAM_DEFAULTS: dict[str, float] = {
 
 @jax.jit
 def _chi2_smeft(
-    DRV, eta1, eta2, eta3, Vud, L, eta2_prefactor=3.3e-4, eta3_prefactor=8.0e-5
-):
-    """Beta-decay chi2 for a given LEC shift L.
+    DRV: jnp.ndarray,
+    eta1: jnp.ndarray,
+    eta2: jnp.ndarray,
+    eta3: jnp.ndarray,
+    Vud: jnp.ndarray,
+    L: jnp.ndarray,
+    eta2_prefactor: float,
+    eta3_prefactor: float,
+) -> jnp.ndarray:
+    """Beta-decay chi2 for a given LEC shift ``L``.
 
-    L = 0 reproduces the SM expression exactly.
+    ``L = 0`` reproduces the SM expression exactly.
     """
     mean = _EXP_MEAN * _CONV
     std = _EXP_STD * _CONV
@@ -98,60 +126,51 @@ def _chi2_smeft(
 class SA_beta_decays:
     """SMEFiT external chi2 for superallowed beta decays — rgevolve Jacobian.
 
-    The Jacobian dL/dc is computed analytically at initialisation via
-    rgevolve.tools.functions.run_and_match, with no Wilson calls at any stage.
-    The chi2 is then a pure JAX function of the full coefficient vector.
+    The Jacobian dL/dc_i is computed analytically at initialisation via
+    rgevolve.tools.functions.run_and_match.
+    The chi2 is then a pure JAX function of the resolved coefficient vector.
     """
 
-    def __init__(self, coefficients, rge_dict=None, starting_scale=None):
-        """
-        Initialize the SA_beta_decays class.
+    def __init__(
+        self,
+        coefficients: CoefficientGroup,
+        rge_dict: Mapping[str, Any] | None = None,
+        starting_scale: float | None = None,
+        eta2_prefactor: float = _DEFAULT_ETA2_PREFACTOR,
+        eta3_prefactor: float = _DEFAULT_ETA3_PREFACTOR,
+    ) -> None:
+        self.coefficients = coefficients
+        self._eta2_prefactor = float(eta2_prefactor)
+        self._eta3_prefactor = float(eta3_prefactor)
 
-        coefficients: The Wilson coefficients to be used in the analysis.
-        rge_dict: A dictionary containing the RGE information.
-        starting_scale: SMEFT scale (GeV) at which the coefficients are defined.
-            Overrides rge_dict["init_scale"] when given.
-        """
-        # cast away numpy.str_ so plain string lookups stay exact
-        self.coeff_names = [str(n) for n in coefficients.name]
-
-        # Indices into the full coefficient vector passed to compute_chi2.
-        self._bd_idx = {
-            name: self.coeff_names.index(name)
+        # Indices into the *full* coefficient vector returned by resolve().
+        self._bd_idx: dict[str, int] = {
+            name: coefficients.coeff_index[name]
             for name in _BD_PARAM_DEFAULTS
-            if name in self.coeff_names
+            if name in coefficients.coeff_index
         }
 
+        self.num_data = len(_EXP_MEAN)
+
+        # The smefit -> Warsaw translation is built through the standard smefit
+        # runner, so the rge: block is read with the defaults the runcard
+        # documents. Only the translation comes from here; the SMEFT -> WET
+        # matching below is rgevolve's.
+        settings = dict(rge_dict) if rge_dict is not None else {}
+        settings.setdefault("init_scale", _DEFAULT_SCALE)
         if starting_scale is not None:
-            self._scale = float(starting_scale)
-        elif rge_dict is not None:
-            self._scale = float(rge_dict.get("init_scale", _DEFAULT_SCALE))
-        else:
-            self._scale = _DEFAULT_SCALE
+            settings["init_scale"] = float(starting_scale)
 
-        self.n_dat = len(_EXP_MEAN)
-
-        # The smefit -> Warsaw translation comes from the standard smefit
-        # runner; only the SMEFT -> WET matching below is rgevolve's.
-        smeft_names = [n for n in self.coeff_names if n not in _BD_PARAM_DEFAULTS]
-        if smeft_names:
-            translation = RGE(
-                wc_names=smeft_names,
-                init_scale=self._scale,
-                accuracy=(
-                    rge_dict.get("smeft_accuracy", "integrate")
-                    if rge_dict
-                    else "integrate"
-                ),
-                adm_QCD=rge_dict.get("adm_QCD", False) if rge_dict else False,
-                yukawa=rge_dict.get("yukawa", "top") if rge_dict else "top",
-            ).RGEbasis
-        else:
-            translation = {}
+        smeft_names = [n for n in coefficients.names if n not in _BD_PARAM_DEFAULTS]
+        runner = RGE.from_rge_dict(settings, smeft_names)
+        self._scale = float(runner.init_scale)
+        translation = runner.RGEbasis if smeft_names else {}
 
         self._dL = self._compute_jacobian_rgevolve(translation)
 
-    def _compute_jacobian_rgevolve(self, translation):
+    def _compute_jacobian_rgevolve(
+        self, translation: Mapping[str, Mapping[str, float]]
+    ) -> jnp.ndarray:
         """Compute dL/dc analytically from the rgevolve run_and_match matrix.
 
         Collects all Warsaw WC names referenced by the smefit -> Warsaw
@@ -159,13 +178,16 @@ class SA_beta_decays:
         d(VnueduLL_1111)/d(warsaw_wc_j), then contracts it with the translation
         factors.
 
-        Returns a jnp array of shape (len(coefficients.name),), aligned with the
-        full coefficient vector. Entries for the beta-decay nuisance parameters
-        are zero.
+        Returns
+        -------
+        jnp.ndarray
+            Jacobian of shape ``(len(coefficients.names),)``, aligned with the
+            full coefficient vector returned by ``CoefficientGroup.resolve``.
+            Entries for the beta-decay nuisance parameters are zero.
         """
-        n_coeff = len(self.coeff_names)
+        n_coeff = len(self.coefficients.names)
 
-        warsaw_names_needed = set()
+        warsaw_names_needed: set[str] = set()
         for wc_dict in translation.values():
             warsaw_names_needed.update(wc_dict.keys())
 
@@ -176,7 +198,7 @@ class SA_beta_decays:
         smeft_warsaw_wcs = {wc[0] for wc in get_wc_basis("SMEFT", "Warsaw")}
         unknown = warsaw_names_needed - smeft_warsaw_wcs
         if unknown:
-            _logger.warning(
+            log.warning(
                 "SA_beta_decays: the following Warsaw WC names from the RGE "
                 "translation are not present in rgevolve's SMEFT Warsaw basis "
                 "and will be ignored: %s",
@@ -206,7 +228,7 @@ class SA_beta_decays:
 
         dL = np.zeros(n_coeff)
         for name, wc_dict in translation.items():
-            i = self.coeff_names.index(name)
+            i = self.coefficients.coeff_index[name]
             for j, wc in enumerate(warsaw_list):
                 factor = wc_dict.get(wc, 0.0)
                 if factor != 0.0:
@@ -214,16 +236,18 @@ class SA_beta_decays:
 
         return jnp.array(dL)
 
-    def compute_chi2(self, coefficient_values):
-        # coefficient_values is the full coefficient vector: the optimizer has
-        # already placed the free parameters and applied the constraints.
-        def _get(name):
+    def compute_chi2(self, coefficient_values: jnp.ndarray) -> jnp.ndarray:
+        # resolve() maps free (possibly whitened) values to the full coefficient
+        # vector, applying fixed values and expression constraints exactly.
+        resolved = self.coefficients.resolve(coefficient_values)
+
+        def _get(name: str) -> jnp.ndarray:
             idx = self._bd_idx.get(name)
             if idx is None:
                 return jnp.asarray(_BD_PARAM_DEFAULTS[name])
-            return coefficient_values[idx]
+            return resolved[idx]
 
-        L = jnp.dot(self._dL, coefficient_values)
+        L = jnp.dot(self._dL, resolved)
 
         return _chi2_smeft(
             _get("DRV"),
@@ -232,4 +256,6 @@ class SA_beta_decays:
             _get("eta3"),
             _get("Vud"),
             L,
+            self._eta2_prefactor,
+            self._eta3_prefactor,
         )

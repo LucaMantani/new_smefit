@@ -1,102 +1,90 @@
-"""Gaussian prior constraints on beta-decay nuisance parameters and Vud for hessian fits.
+"""Gaussian constraints on the beta-decay nuisance parameters.
 
-Example runcard entries::
+Each class adds a single term
+
+    chi2 = ((param - central) / sigma)**2
+
+to the likelihood. This is how a Gaussian prior reaches fits that only see the
+chi2 (``run_hessian_fit``, gradient descent): those never read the runcard
+priors. Samplers that do (BlackJAX, UltraNest) would count it twice, so pair a
+constraint with a uniform prior there, or drop the constraint.
+
+The runcard key selects the parameter, so there is one class per parameter::
 
     external_chi2:
-      SA_beta_decays:
-        path: smefit_database/external_chi2/low_energy/superallowed_beta_decay.py
       GaussConstraintDRV:
-        path: smefit_database/external_chi2/low_energy/gaussian_constraints.py
+        path: new_smefit/external_chi2/low_energy/gaussian_constraints.py
         central: 0.02471
         sigma: 0.00025
-
-Default central values and sigmas (overridable in the runcard):
-  DRV  : central = 0.02471,  sigma = 0.00025   (Hardy & Towner, arXiv:2010.13797)
-  eta1 : central = 0.0,      sigma = 1.0        (loose — data-driven)
-  eta2 : central = 0.0,      sigma = 1.0        (loose — data-driven)
-  eta3 : central = 0.0,      sigma = 1.0        (loose — data-driven)
-  Vud  : central = 0.97376,  sigma = 0.00032    (PDG 2026, kaon+pion decays)
 """
 
-import jax.numpy as jnp
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import jax.numpy as jnp
+
+    from smefit.core import CoefficientGroup
 
 
-class _GaussConstraintBase:
-    """Base class — subclasses just set _param_name and the defaults."""
+class _GaussConstraint:
+    """Gaussian constraint on the coefficient named by ``_param_name``."""
 
-    _param_name = None  # override in each subclass
+    _param_name: str
 
-    def __init__(self, coefficients, rge_dict=None, central=None, sigma=None, **_):
-        """
-        coefficients: The Wilson coefficients to be used in the analysis.
-        rge_dict: A dictionary containing the RGE information (unused).
-        central: Central value of the Gaussian. Defaults to the class value.
-        sigma: Width of the Gaussian. Defaults to the class value.
-        """
-        names = [str(n) for n in coefficients.name]
-        self._idx = names.index(self._param_name) if self._param_name in names else None
-        self._central = float(central if central is not None else self._default_central)
-        self._sigma = float(sigma if sigma is not None else self._default_sigma)
-        self.n_dat = 1
+    def __init__(
+        self,
+        coefficients: CoefficientGroup,
+        central: float,
+        sigma: float,
+        rge_dict: dict | None = None,
+    ) -> None:
+        if self._param_name not in coefficients.coeff_index:
+            raise ValueError(
+                f"{type(self).__name__}: coefficient '{self._param_name}' "
+                "is not declared in the runcard."
+            )
+        if sigma <= 0.0:
+            raise ValueError(f"{type(self).__name__}: sigma must be positive.")
+        self.coefficients = coefficients
+        # Index into the *full* coefficient vector returned by resolve().
+        self._idx = coefficients.coeff_index[self._param_name]
+        self._central = float(central)
+        self._sigma = float(sigma)
+        self.num_data = 1
 
-    def compute_chi2(self, coefficient_values):
-        # coefficient_values is the full coefficient vector.
-        if self._idx is None:
-            return 0.0
-        val = coefficient_values[self._idx]
-        return ((val - self._central) / self._sigma) ** 2
+    def compute_chi2(self, coefficient_values: jnp.ndarray) -> jnp.ndarray:
+        # coefficient_values holds the free parameters only.
+        value = self.coefficients.resolve(coefficient_values)[self._idx]
+        return ((value - self._central) / self._sigma) ** 2
 
 
-class GaussConstraintDRV(_GaussConstraintBase):
-    """Gaussian prior on DRV (universal radiative correction Delta_R^V).
-
-    Default: central = 0.02467, sigma = 0.00022  (Hardy & Towner 2020)
-    """
+class GaussConstraintDRV(_GaussConstraint):
+    """Gaussian constraint on DRV, the universal radiative correction."""
 
     _param_name = "DRV"
-    _default_central = 0.02471
-    _default_sigma = 0.00025
 
 
-class GaussConstraintEta1(_GaussConstraintBase):
-    """Gaussian prior on eta1 (isospin-breaking nuclear correction).
-
-    Default: central = 0.0, sigma = 1.0  (data-driven; tighten as needed)
-    """
+class GaussConstraintEta1(_GaussConstraint):
+    """Gaussian constraint on eta1."""
 
     _param_name = "eta1"
-    _default_central = 0.0
-    _default_sigma = 1.0
 
 
-class GaussConstraintEta2(_GaussConstraintBase):
-    """Gaussian prior on eta2 (isospin-breaking nuclear correction).
-
-    Default: central = 0.0, sigma = 1.0  (data-driven; tighten as needed)
-    """
+class GaussConstraintEta2(_GaussConstraint):
+    """Gaussian constraint on eta2."""
 
     _param_name = "eta2"
-    _default_central = 0.0
-    _default_sigma = 1.0
 
 
-class GaussConstraintEta3(_GaussConstraintBase):
-    """Gaussian prior on eta3 (Q-value-dependent nuclear correction).
-
-    Default: central = 0.0, sigma = 1.0  (data-driven; tighten as needed)
-    """
+class GaussConstraintEta3(_GaussConstraint):
+    """Gaussian constraint on eta3."""
 
     _param_name = "eta3"
-    _default_central = 0.0
-    _default_sigma = 1.0
 
 
-class GaussConstraintVud(_GaussConstraintBase):
-    """Gaussian prior on Vud from kaon/pion decays (external to beta decays).
-
-    Default: central = 0.97376, sigma = 0.00032  (PDG 2026)
-    """
+class GaussConstraintVud(_GaussConstraint):
+    """Gaussian constraint on Vud."""
 
     _param_name = "Vud"
-    _default_central = 0.97367
-    _default_sigma = 0.00032

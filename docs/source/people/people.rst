@@ -2,18 +2,14 @@ People
 ==============
 
 - Eugenia Celada
-- Hesham El Faham
-- Tommaso Giani
 - Jaco ter Hoeve
 - Fabio Maltoni
 - Luca Mantani
-- Giacomo Magni
 - Juan Rojo
 - Alejo Rossia
 - Marion Thomas
 - Eleni Vryonidou
 - Simone Tentori
-- Tommaso Armadillo
 
 Former members
 ==============
@@ -23,3 +19,7 @@ Former members
 - Emma Slade
 - Claudio Severi
 - Emanuele R. Nocera
+- Hesham El Faham
+- Tommaso Giani
+- Giacomo Magni
+- Tommaso Armadillo

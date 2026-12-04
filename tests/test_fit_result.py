@@ -251,7 +251,7 @@ def test_from_json_names_an_unparsable_file(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# FitResultGroup.write_summary
+# FitResultGroup.write
 # ---------------------------------------------------------------------------
 
 
@@ -274,7 +274,7 @@ def test_write_summary_no_overwrite(tmp_path):
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
     r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2])
     group = FitResultGroup([r1, r2])
-    group.write_summary(tmp_path)
+    group.write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -300,7 +300,7 @@ def test_write_summary_metadata(tmp_path):
         "OpB", best_val=2.0, samples_vals=[2.0], max_loglikelihood=-7.0, num_data=10
     )
     group = FitResultGroup([r1, r2])
-    group.write_summary(tmp_path)
+    group.write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -310,6 +310,12 @@ def test_write_summary_metadata(tmp_path):
     assert payload["num_data"] == 10
     assert payload["chi2"]["OpA"] == pytest.approx(6.0)
     assert payload["chi2"]["OpB"] == pytest.approx(14.0)
+    # each fit's own information criteria, as its single-fit payload records them
+    for name, result in (("OpA", r1), ("OpB", r2)):
+        assert payload["ndof"][name] == 9
+        assert payload["bic"][name] == pytest.approx(result.bic)
+        assert payload["aic"][name] == pytest.approx(result.aic)
+    assert payload["aic"]["OpA"] == pytest.approx(2 * 1 + 6.0)
 
 
 def test_write_summary_round_trips_through_from_payload(tmp_path):
@@ -320,7 +326,7 @@ def test_write_summary_round_trips_through_from_payload(tmp_path):
     r2 = _make_individual_result(
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -411,7 +417,7 @@ def _write_summary(path):
     """The ``fit_results.json`` a ``run_individual_*_fits`` run leaves behind."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
     r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2])
-    FitResultGroup([r1, r2]).write_summary(path)
+    FitResultGroup([r1, r2]).write(path)
     return path
 
 
@@ -846,7 +852,7 @@ def test_fit_from_folder_on_an_individual_fit_summary(tmp_path):
     r2 = _make_individual_result(
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     recovered = Fit.from_folder(tmp_path)
 
@@ -870,7 +876,7 @@ def test_an_individual_fit_keeps_every_coefficient_its_own_numbers(tmp_path):
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
     r2.logz = -9.0
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     first, second = Fit.from_folder(tmp_path).fit_results.results
 

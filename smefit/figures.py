@@ -9,6 +9,7 @@ import logging
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -16,12 +17,14 @@ import scipy.stats
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.patches import Ellipse, Patch
+from matplotlib.patches import Ellipse, Patch, StepPatch
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
 
+from smefit.core import DataGroup
 from smefit.credible_intervals import bounds_settings
 from smefit.fit_result import Fit, FitNode, FitResult
+from smefit.model import EFTModel
 from smefit.pca import PCA
 from smefit.plot_utils import rescale_exponents, select_params, set_plot_style
 
@@ -1459,21 +1462,23 @@ def plot_posterior_contours_comparison(
     return _posterior_contours(fits, latex_label, params_to_plot, bounds_levels, hatch)
 
 
-def _stairs_band(axis, low, high, edges, **kwargs):
+def _stairs_band(
+    axis: Axes, low: np.ndarray, high: np.ndarray, edges: np.ndarray, **kwargs: Any
+) -> StepPatch:
     """Fill between *low* and *high*, constant across each bin."""
     return axis.stairs(high, edges, baseline=low, fill=True, linewidth=0, **kwargs)
 
 
 @figuregen
 def plot_data_theory_comparison(
-    fit,
-    data,
-    eft_model,
-    fit_covmat,
-    best_fit_point,
-    latex_label,
-    use_theory_covmat=False,
-):
+    fit: FitNode,
+    data: DataGroup,
+    eft_model: EFTModel,
+    fit_covmat: jnp.ndarray,
+    best_fit_point: jnp.ndarray,
+    latex_label: Callable,
+    use_theory_covmat: bool = False,
+) -> Iterator[tuple[Figure, str]]:
     """Compare the data with the SM and with the EFT at a fit's posterior.
 
     Yields one ``(figure, dataset_name)`` per dataset of the fit. Meant for
@@ -1534,6 +1539,8 @@ def plot_data_theory_comparison(
         time has no joint posterior either, and ``fitcontext`` refuses it.
     """
     theory = eft_model.theory
+    # fitcontext refuses individual fits
+    assert isinstance(fit.fit_results, FitResult)
     try:
         posterior = fit.fit_results.posterior_array(eft_model.coefficients.free_names)
     except ValueError as e:
@@ -1549,11 +1556,11 @@ def plot_data_theory_comparison(
     sm_err = np.sqrt(np.diag(np.asarray(theory.sm_covmat)))
     cv = np.asarray(data.cv)
     exp_err = np.sqrt(np.diag(np.asarray(data.exp_covmat)))
-    fit_covmat = np.asarray(fit_covmat)
+    covmat = np.asarray(fit_covmat)
 
-    def chi2_label(prediction, idx, ndata):
+    def chi2_label(prediction: np.ndarray, idx: slice, ndata: int) -> str:
         residuals = cv[idx] - prediction[idx]
-        chi2 = residuals @ np.linalg.solve(fit_covmat[idx, idx], residuals)
+        chi2 = residuals @ np.linalg.solve(covmat[idx, idx], residuals)
         return r"\chi^2/N_{{\rm dat}} = {:.2f}".format(chi2 / ndata)
 
     offset = 0

@@ -220,7 +220,7 @@ class EFTModel(BaseModel):
         return predictions
 
 
-def gaussian_draws(covmat, n_draws, key):
+def gaussian_draws(covmat: jnp.ndarray, n_draws: int, key: jax.Array) -> jnp.ndarray:
     """*n_draws* draws of :math:`N(0, C)`, shape ``(n_draws, len(C))``.
 
     Negative eigenvalues of *covmat* are set to zero, which makes it the

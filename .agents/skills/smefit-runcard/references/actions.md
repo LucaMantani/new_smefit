@@ -91,10 +91,9 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Plot the confidence bounds of one fit, one coefficient per row.
 - `plot_coefficient_bounds_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, interval_types: str | collections.abc.Sequence | None = None, x_log: bool = False, lin_thr: int | float = 0.01, x_min: int | float | None = None, x_max: int | float | None = None, rescale_bounds: bool = True) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`
   - Overlay the confidence bounds of several fits, one coefficient per row.
-- `plot_fisher_diagonals_heatmap(fisher_diagonals_normalised: pandas.DataFrame, cmap: str = 'Blues', value_fmt: str = '{:.1f}', colorbar: bool = False) -> matplotlib.figure.Figure`
-- `plot_data_theory_comparison(fit, data, eft_model, fit_covmat, best_fit_point, latex_label, use_theory_covmat=False)`
+- `plot_data_theory_comparison(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, data: smefit.core.DataGroup, eft_model: smefit.model.EFTModel, fit_covmat: jax.Array, best_fit_point: jax.Array, latex_label: collections.abc.Callable, use_theory_covmat: bool = False) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`
   - Compare the data with the SM and with the EFT at a fit's posterior.
-- `plot_fisher_diagonals_heatmap(fisher_diagonals_normalised, cmap='Blues', value_fmt='{:.1f}', colorbar=False)`
+- `plot_fisher_diagonals_heatmap(fisher_diagonals_normalised: pandas.DataFrame, cmap: str = 'Blues', value_fmt: str = '{:.1f}', colorbar: bool = False) -> matplotlib.figure.Figure`
   - Plot the Fisher diagonals matrix as a heatmap.
 - `plot_global_information_heatmap(global_information_table: pandas.DataFrame, cmap: str = 'Blues', value_fmt: str = '{:.1f}', colorbar: bool = False) -> matplotlib.figure.Figure`
   - Plot the global information matrix as a heatmap.

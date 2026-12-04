@@ -106,21 +106,29 @@ intersphinx_mapping = {
 
 # -- HTML output -------------------------------------------------------------
 
-html_theme = "sphinx_book_theme"
+html_theme = "pydata_sphinx_theme"
 html_title = "SMEFiT"
 html_logo = "../_assets/logo.png"
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
 html_theme_options = {
-    "repository_url": "https://github.com/LucaMantani/new_smefit",
-    "repository_branch": "main",
-    "path_to_docs": "docs/source",
-    "use_repository_button": True,
-    "use_issues_button": True,
+    "github_url": "https://github.com/LucaMantani/new_smefit",
     "use_edit_page_button": True,
+    # the eight sections of index.md all fit in the top bar
+    "header_links_before_dropdown": 8,
+    "navbar_align": "left",
     "show_toc_level": 2,
     "navigation_with_keys": False,
+    "secondary_sidebar_items": ["page-toc", "edit-this-page", "sourcelink"],
 }
+html_context = {
+    "github_user": "LucaMantani",
+    "github_repo": "new_smefit",
+    "github_version": "main",
+    "doc_path": "docs/source",
+}
+# The landing page has no section of its own to navigate
+html_sidebars = {"index": []}
 
 
 # -- API pages ---------------------------------------------------------------

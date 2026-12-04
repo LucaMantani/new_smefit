@@ -38,7 +38,7 @@ For a single data point, scalars can replace the lists, and for a single systema
 `sys_names` and `sys_type` can be plain strings.
 
 The provenance fields feed the dataset table written by `write_dataset_table`
-([](../reports/dataset_table.md)). Quote arXiv numbers (`'1907.11270'`). An
+([](../reports/catalogue.md#datasets)). Quote arXiv numbers (`'1907.11270'`). An
 unquoted one is read as a number and loses its trailing zero.
 
 ## Correlations

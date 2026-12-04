@@ -83,7 +83,7 @@ free coefficients:
    d\boldsymbol{c} .
 
 The prior is a product of independent uniform or Gaussian priors, one per free
-coefficient (:doc:`../reference/priors`). The evidence :math:`\mathcal{Z}` is
+coefficient (:doc:`../running/coefficients`). The evidence :math:`\mathcal{Z}` is
 needed only to compare models, and only nested sampling estimates it.
 Every fit reports two information criteria, which serve as cheaper model-comparison
 measures:

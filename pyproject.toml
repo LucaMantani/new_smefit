@@ -37,14 +37,14 @@ hypothesis = "*"
 # Mark Sphinx and its extensions optional:
 sphinx = {version="*", optional=true}
 myst-parser = {version="*", optional=true}
-sphinx-book-theme = {version="*", optional=true}
+pydata-sphinx-theme = {version="*", optional=true}
 sphinxcontrib-bibtex = {version="*", optional=true}
 sphinx-copybutton = {version="*", optional=true}
 sphinx-design = {version="*", optional=true}
 
 
 [tool.poetry.extras]
-docs = ["sphinx", "myst-parser", "sphinx-book-theme", "sphinxcontrib-bibtex", "sphinx-copybutton", "sphinx-design"]
+docs = ["sphinx", "myst-parser", "pydata-sphinx-theme", "sphinxcontrib-bibtex", "sphinx-copybutton", "sphinx-design"]
 
 [tool.poetry.scripts]
 smefit = "smefit.app:main"

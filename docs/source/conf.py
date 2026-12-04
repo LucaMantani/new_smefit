@@ -53,7 +53,6 @@ source_suffix = {
 master_doc = "index"
 language = "en"
 exclude_patterns = ["shared/*", "**/runcards/*"]
-templates_path = ["_templates"]
 
 # The abbreviations (|SMEFiT|, |EFT|, ...) are available to every .rst page.
 rst_prolog = "\n".join(

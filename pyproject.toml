@@ -41,11 +41,10 @@ sphinx-book-theme = {version="*", optional=true}
 sphinxcontrib-bibtex = {version="*", optional=true}
 sphinx-copybutton = {version="*", optional=true}
 sphinx-design = {version="*", optional=true}
-tabulate = {version="*", optional=true}
 
 
 [tool.poetry.extras]
-docs = ["sphinx", "myst-parser", "sphinx-book-theme", "sphinxcontrib-bibtex", "sphinx-copybutton", "sphinx-design", "tabulate"]
+docs = ["sphinx", "myst-parser", "sphinx-book-theme", "sphinxcontrib-bibtex", "sphinx-copybutton", "sphinx-design"]
 
 [tool.poetry.scripts]
 smefit = "smefit.app:main"

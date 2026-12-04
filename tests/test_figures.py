@@ -2179,7 +2179,7 @@ def test_plot_data_theory_comparison_draws_data_sm_and_eft(comparison_setup):
     ax, ax_ratio = fig.axes
     assert _legend_texts(ax) == [
         r"$\mathrm{SM},\ \chi^2/N_{\rm dat} = 5912.41$",
-        r"$\mathrm{EFT}$: My fit, $\chi^2/N_{\rm dat} = 5912.41$",
+        r"My fit, $\chi^2/N_{\rm dat} = 5912.41$",
         r"$\mathrm{Data,\ stat.} + \mathrm{syst.}$",
     ]
 

@@ -1611,7 +1611,7 @@ def plot_data_theory_comparison(
             (
                 (eft_band, eft_line),
                 # the fit's label is the runcard's, already LaTeX or plain text
-                rf"$\mathrm{{EFT}}$: {fit.plot_label}, ${eft_chi2}$",
+                rf"{fit.plot_label}, ${eft_chi2}$",
             ),
             (data_points, r"$\mathrm{Data,\ stat.} + \mathrm{syst.}$"),
         ]

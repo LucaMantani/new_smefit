@@ -447,11 +447,13 @@ class smefitConfig(Config):
             log.info("Adding theory covariance matrix to data covariance matrix.")
             covmat += theory.sm_covmat
 
+        # NumPy: block shapes vary, so jnp would recompile per dataset
+        covmat_np = np.asarray(covmat)
         offset = 0
         singular_datasets = []
         for name, n in zip(data.names, data.ndata_list):
-            block = covmat[offset : offset + n, offset : offset + n]
-            sign, _ = jnp.linalg.slogdet(block)
+            block = covmat_np[offset : offset + n, offset : offset + n]
+            sign, _ = np.linalg.slogdet(block)
             if sign == 0:
                 singular_datasets.append(name)
             offset += n

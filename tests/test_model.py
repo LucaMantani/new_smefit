@@ -63,6 +63,44 @@ def test_forward_map_no_match_warns(theory_a, caplog):
     assert jnp.allclose(model.forward_map(jnp.array([2.0])), group.sm_pred)
 
 
+def _rge(obs_operators, init_operators):
+    """An identity-like RGEMatrix with a single fixed scale."""
+    from smefit.rge import RGEMatrix
+
+    mat = np.array([[float(o == i) for i in init_operators] for o in obs_operators])
+    return RGEMatrix(
+        stacked_mats=jnp.asarray(mat)[None],
+        obs_operators=list(obs_operators),
+        init_operators=list(init_operators),
+        scales=[100.0],
+        settings={},
+    )
+
+
+def test_rge_warns_when_a_declared_coefficient_has_no_row(theory_a, theory_b, caplog):
+    """OpB has predictions in DS_A, but the RGE matrix has no row for it (e.g.
+    it is missing from the WCxf table): its predictions are dropped, loudly."""
+    group = TheoryGroup([theory_a, theory_b])
+    cg = CoefficientGroup([_free("OpA"), _free("OpB")])
+    rge = _rge(["OpA"], ["OpA", "OpB"])
+    with caplog.at_level(logging.WARNING, logger="smefit.model"):
+        model = EFTModel(group, cg, use_quad=False, rge_matrix=rge)
+    assert "ignored" in caplog.text
+    assert "OpB: DS_A" in caplog.text
+    assert "OpA:" not in caplog.text
+    # the dropped column really does not enter
+    assert jnp.allclose(model.forward_map(jnp.array([0.0, 1.0])), group.sm_pred)
+
+
+def test_rge_does_not_warn_when_every_declared_coefficient_has_a_row(theory_a, caplog):
+    group = TheoryGroup([theory_a])
+    cg = CoefficientGroup([_free("OpA"), _free("OpB")])
+    rge = _rge(["OpA", "OpB"], ["OpA", "OpB"])
+    with caplog.at_level(logging.WARNING, logger="smefit.model"):
+        EFTModel(group, cg, use_quad=False, rge_matrix=rge)
+    assert "ignored" not in caplog.text
+
+
 def test_forward_map_subset_operators(theory_a):
     # theory_a has OpA, OpB; only OpA declared → OpB contribution silently ignored
     cg = CoefficientGroup([_free("OpA")])

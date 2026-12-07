@@ -115,4 +115,4 @@ external_chi2:
 #                     without fitting.
 actions_:
 - run_ultranest_fit
-# - chi2_timing
+- chi2_timing

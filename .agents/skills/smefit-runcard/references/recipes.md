@@ -337,7 +337,8 @@ external_chi2:
   Drell-Yan modules take one at the moment, so a global cut together with any
   other external chi2 needs that `null`. `validate_runcard.py` catches this up
   front.
-- See `templates/ultranest_fit_with_scale_cut.yaml`.
+- See `templates/ultranest_fit.yaml`, which shows a global cut, an entry's own
+  cut, a `null` exemption and a cut on an external chi2.
 
 ## Pseudodata / projections
 
@@ -444,8 +445,8 @@ actions_:
   are uncorrelated; for a global fit the GIM is usually the question asked.
 - The GIM inverts the total Fisher matrix, so it raises if that has a flat
   direction (an unconstrained coefficient or combination) and names the
-  coefficients involved. Fix or drop them, or add data; the `pca.yaml`
-  template shows the spectrum.
+  coefficients involved. Fix or drop them, or add data; the `run_pca`
+  action (`report_pre_fit.yaml` template) shows the spectrum.
 - `plot_fisher_diagonals_heatmap` and `plot_global_information_heatmap` take
   the same `cmap`, `value_fmt` and `colorbar` as the correlation heatmap — see "Configuring an action" below.
   `value_fmt: "{:.2f}"` is the one worth knowing: the default single decimal
@@ -455,7 +456,7 @@ actions_:
 
 `fits:` loads finished fit directories, so a runcard can report on them without
 refitting anything — no `datasets`, `coefficients` or covariance flags needed.
-Template: `report_from_fit.yaml`, which holds every report below, each explained;
+Template: `report_post_fit.yaml`, which holds every report below, each explained;
 delete the sections you do not need.
 
 ```yaml
@@ -495,7 +496,7 @@ actions_:
 each, so it goes inside `{@with fits@}`. `plot_posterior_histograms_comparison`
 overlays **every fit under `fits:`** in its own colour — one figure for the
 whole list, so it is called plainly. One runcard can do both.
-Template: `report_from_fit.yaml`.
+Template: `report_post_fit.yaml`.
 
 ```yaml
 fits:
@@ -529,7 +530,7 @@ actions_:
 `fitcontext` puts a fit's own setup in scope, so an action that builds a
 likelihood runs on a fit already run, with no `datasets`/`coefficients` in this
 runcard. The Fisher, global information and PCA actions are the usual ones.
-Template: `report_from_fit.yaml`.
+Template: `report_post_fit.yaml`.
 
 ```yaml
 fits:
@@ -555,7 +556,7 @@ actions_:
   `latex_labels`, `pca_settings`, … — is this runcard's. A setup key the fit does
   not set must not be set here either: it is refused, as it would otherwise
   stand in for the fit's default.
-- Without `fitcontext`, as in `report.yaml`, the actions read this runcard's own
+- Without `fitcontext`, as in `report_pre_fit.yaml`, the actions read this runcard's own
   setup.
 - The fit's stored best fit is the `best_fit_point` of the context, so
   `gradient_descent_settings` has no effect. For a sampler fit that point is the
@@ -585,7 +586,7 @@ ordinary ones — `plot_coefficient_bounds`, `coefficient_bounds_table`,
 `plot_posterior_histograms`, `plot_posterior_contours`,
 `plot_posterior_correlations`, `fisher_diagonals_normalised`,
 `plot_fisher_diagonals_heatmap` — now with one row (or panel) per component.
-Template: `report_from_fit.yaml` (part 3).
+Template: `report_post_fit.yaml` (part 3).
 
 ```yaml
 fits:
@@ -641,7 +642,7 @@ actions_:
 
 `coefficient_bounds_table` tabulates, per fit, the confidence bounds of every
 free coefficient. Template:
-`report_from_fit.yaml`.
+`report_post_fit.yaml`.
 
 ```yaml
 template_text: |
@@ -839,6 +840,7 @@ Three things to know about the mechanism:
 - `smefit <runcard> -f32` switches JAX to float32 — faster, but check
   convergence.
 - `chi2_timing` as an action benchmarks the likelihood before committing to an
-  expensive sampler; `time_likelihood.yaml` is the template.
+  expensive sampler; it is an optional action in the `ultranest_fit.yaml` and
+  `blackjax_fit.yaml` templates.
 - For samplers, start from the template settings; increase
   `min_num_live_points` / `n_live` only when posteriors look under-resolved.

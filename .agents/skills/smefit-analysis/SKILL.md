@@ -96,11 +96,11 @@ in a `{@with fits@}`…`{@endwith@}` block — `{@fit@}` heads each section with
 the fit's name, without which the report gives no clue which output belongs to
 which fit. `plot_posterior_correlations` is the action, drawing the posterior
 correlations of each fit's free coefficients. Template:
-`report_from_fit.yaml`. `plot_posterior_histograms` draws one fit's
+`report_post_fit.yaml`. `plot_posterior_histograms` draws one fit's
 marginal posteriors the same way, one panel per free or constrained
 coefficient, and `plot_posterior_histograms_comparison` takes the whole list at
 once and overlays every fit's — called plainly, outside `{@with fits@}`. One
-runcard can do both. Template: `report_from_fit.yaml`.
+runcard can do both. Template: `report_post_fit.yaml`.
 
 Any action that would otherwise need the fit's setup — Fisher and global
 information, PCA, … — runs on finished fits under the `fitcontext` namespace:
@@ -110,7 +110,7 @@ external chi2 are taken from its own runcard, with its `group:` labels, and its
 stored best-fit point stands in for a gradient descent. So the fit's database
 must be available locally. Individual fits are rejected; a `bayesian_update` fit
 logs a warning, since the rebuilt likelihood leaves out the previous fit.
-Template: `report_from_fit.yaml`. Details are in the smefit-runcard skill's
+Template: `report_post_fit.yaml`. Details are in the smefit-runcard skill's
 `recipes.md`.
 
 `coefficient_bounds_table` is its tabular counterpart: per fit, the
@@ -129,7 +129,7 @@ coefficient — a prior with `low: 0` or `high: 0` — the region is pinned at 0
 rather than leaking past it; no other prior edge is a bound, and neither a
 whitened fit (its stored priors are not physical) nor a `bayesian_update` (its
 stored prior is the previous posterior, not the base prior) has one. Template:
-`report_from_fit.yaml`. In Python the same numbers are
+`report_post_fit.yaml`. In Python the same numbers are
 `Fit.from_folder(path).confidence_bounds(95, "hdi")` →
 `{coeff: [(low, high), ...]}` (always one interval for `eti`;
 several pieces, joined by `∪` in the table, for a multimodal `hdi` region).
@@ -175,7 +175,8 @@ Reading them:
 
 ## Performance checklist
 
-1. Benchmark first: `chi2_timing` action (template `time_likelihood.yaml`).
+1. Benchmark first: `chi2_timing` action (optional in the templates
+   `ultranest_fit.yaml` and `blackjax_fit.yaml`).
 2. RGE matrix computation can dominate startup — it is cached per run at
    `<output>/rge_matrix.pkl`; reuse it in later runs via `rge.rg_matrix: <fit_name>`.
 3. `-f32` roughly halves memory and speeds up sampling; verify results against

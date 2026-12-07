@@ -259,6 +259,17 @@ template_text: |
 
     {@dataset_table@}
 
+    Data against theory
+    ---------
+
+    One figure per dataset. The upper panel shows the data with its total
+    experimental error, the SM prediction with its theory uncertainty, and the
+    EFT prediction at the best fit point, with a band representing the 68%
+    credible interval. The lower panel divides all of them by the SM.
+    The legend gives the $\chi^2$ per data point of the SM and of the EFT.
+
+    {@plot_data_theory_comparison@}
+
     Fisher information
     ---------
 

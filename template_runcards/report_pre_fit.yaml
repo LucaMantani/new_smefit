@@ -1,3 +1,14 @@
+# Report on a setup, before (or instead of) fitting it: which data constrain
+# which coefficients (Fisher and global information), the principal component
+# analysis (PCA), and chi2 scans. Nothing is sampled.
+#
+# These are all evaluated at one point, the gd_best_fit point. With
+# `sm_solution: true` (in gradient_descent_settings below) that point is the
+# coefficients' baseline values and no minimisation runs: the usual way to ask
+# "what would this data constrain?" before running anything.
+#
+# To report on fits already run, use report_post_fit.yaml instead.
+
 # path to data and theory: prefixes are resolved via the machine-specific
 # .config/paths.yaml — run smefit_setup_local once to configure (absolute paths also work)
 data_path: smefit_database/commondata
@@ -100,14 +111,18 @@ optimizer_settings:
     #     transition_begin: 3000
     #     transition_steps: 10000
 
+# The point the report is evaluated at. true: the baseline values, no fit.
 gradient_descent_settings:
     sm_solution: false
     n_steps: 2000
     tol: 1.0e-8
 
-# Required by the PCA actions; every sub-key is optional.
+# Required by the PCA actions, but every sub-key is optional: leave the block
+# empty to take the defaults written here.
 pca_settings:
+    # eigenvalue below this fraction of the largest one -> the direction is flat
     threshold: 1.0e-12
+    # eigenvector components below this are left out of the printed combination
     min_weight: 0.01
 
 # Coefficients to fit
@@ -178,5 +193,9 @@ template_text: |
     ===========
     {@plot_chi2_scan@}
 
+# report(main=True)   builds the report above, saved as index.html.
+# run_pca              prints the PCA in the terminal and saves it. Keep only
+#                      this line for a quick PCA without the report.
 actions_:
   - report(main=True)
+  - run_pca

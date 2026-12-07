@@ -45,8 +45,9 @@ fit: {name: ultranest_fit, path: '.'}
 
 # Coefficients to show, in this order (default: all of them). The sections in the
 # PCA basis show PC1, PC2, ... instead, and stop the run if none of them is named,
-# so list both kinds: [OpD, OpWB, PC1, PC2]. The contours need at least two.
-# params_to_plot: [OpD, OpWB, PC1, PC2]
+# so list both kinds: [OpD, OpWB, O8qt, PC1, PC2]. The contours need at least two.
+# A coefficient missing from a fit is skipped for that fit.
+# params_to_plot: [OpD, OpWB, O8qt, PC1, PC2]
 
 # Bounds, mass reach and contours
 bounds_levels: [68, 95]      # confidence levels, in percent (default: 68 and 95)

@@ -1,0 +1,22 @@
+# Data against the SM and the EFT, for fits that have already been run: one
+# figure per dataset of each fit.
+#
+# Run analytical_fit.yaml first, from this directory.
+#
+# `fits::fitcontext` puts each fit's own setup in scope (datasets, coefficients,
+# paths, covariance flags, RGE) and its stored best fit as `best_fit_point`, so
+# the predictions are those of the model the fit was run with.
+fits:
+  - {name: analytical_fit, path: '.', label: '$\mathrm{Analytic}$'}
+
+template_text: |
+    Data-theory comparison
+    ======================
+    {@with fits::fitcontext@}
+    {@fit@}
+    ---------
+    {@plot_data_theory_comparison@}
+    {@endwith@}
+
+actions_:
+  - report(main=True)

@@ -183,3 +183,52 @@ class EFTModel(BaseModel):
         if self.use_quad:
             predictions += jnp.einsum("ijk,j,k->i", self.quad_corr, active, active)
         return predictions
+
+    def posterior_predictive(
+        self,
+        posterior: jnp.ndarray,
+        noise_covmat: jnp.ndarray | None = None,
+        seed: int = 0,
+        batch_size: int = 256,
+    ) -> jnp.ndarray:
+        """The model's prediction at every posterior sample.
+
+        Each sample gives ``forward_map(c)``, plus a draw from
+        :math:`N(0, C)` when a *noise_covmat* :math:`C` is given.
+
+        Parameters
+        ----------
+        posterior : jnp.ndarray, shape (n_samples, n_free)
+            One sample per row, in ``coefficients.free_names`` order.
+        noise_covmat : jnp.ndarray, shape (n_data, n_data), optional
+            Covariance of the noise added to each sample, such as the theory
+            covmat of a fit run with ``use_theory_covmat``. None adds none.
+        seed : int, optional
+            Seed of the noise draws.
+        batch_size : int, optional
+            Samples evaluated at once, to bound memory.
+
+        Returns
+        -------
+        jnp.ndarray, shape (n_samples, n_data)
+        """
+        predictions = jax.lax.map(self.forward_map, posterior, batch_size=batch_size)
+        if noise_covmat is not None:
+            predictions = predictions + gaussian_draws(
+                noise_covmat, len(predictions), jax.random.PRNGKey(seed)
+            )
+        return predictions
+
+
+def gaussian_draws(covmat: jnp.ndarray, n_draws: int, key: jax.Array) -> jnp.ndarray:
+    """*n_draws* draws of :math:`N(0, C)`, shape ``(n_draws, len(C))``.
+
+    Negative eigenvalues of *covmat* are set to zero, which makes it the
+    nearest positive-semidefinite matrix. Theory covmats in the database are
+    not all exactly PSD — rounding at 1e-15 is common, and a few carry
+    negative eigenvalues near 1e-4 of the largest, from rounded correlations —
+    and a Gaussian with a negative variance has no draws to give.
+    """
+    eigvals, eigvecs = jnp.linalg.eigh(jnp.asarray(covmat))
+    root = eigvecs * jnp.sqrt(jnp.clip(eigvals, 0.0, None))
+    return jax.random.normal(key, (n_draws, len(eigvals))) @ root.T

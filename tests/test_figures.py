@@ -834,7 +834,7 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
 
     from smefit.api import smefitAPI
 
-    template = Path(__file__).parents[1] / "template_runcards/report_from_fit.yaml"
+    template = Path(__file__).parents[1] / "template_runcards/report_post_fit.yaml"
     runcard = yaml.safe_load(template.read_text())
     # only for write_dataset_table: not needed here
     runcard.pop("fit")
@@ -1436,7 +1436,7 @@ def test_plot_mass_reach_graph_resolves(tmp_path):
 
     from smefit.api import smefitAPI
 
-    template = Path(__file__).parents[1] / "template_runcards/report_from_fit.yaml"
+    template = Path(__file__).parents[1] / "template_runcards/report_post_fit.yaml"
     runcard = yaml.safe_load(template.read_text())
     # only for write_dataset_table: not needed here
     runcard.pop("fit")

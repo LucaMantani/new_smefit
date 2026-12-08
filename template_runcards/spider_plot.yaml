@@ -1,0 +1,43 @@
+# Spider plot of how much fits that have already been run shrink the bounds of
+# a baseline fit: no fit is run here, the posterior samples are read back from
+# each fit's fit_results.json. One spoke per coefficient; along it, for every
+# fit but the baseline, the width of its credible region divided by the
+# baseline's (1, the outer circle, is no improvement).
+fits:
+  - {name: analytical_fit, path: '.', label: '$\mathrm{Analytic}$'}
+  - {name: ultranest_fit, path: '.', label: '$\mathrm{UltraNest}$'}
+
+# the fits entry the others are compared with (default: the first one); it is
+# not drawn itself
+spider_baseline: analytical_fit
+
+# confidence levels, in percent (default: 68 and 95) and credible intervals,
+# eti (default) and/or hdi — the same keys the bounds plots and tables read.
+# One figure per level and type, saved with the suffix <level>_<type>
+bounds_levels: 95
+interval_types: eti
+
+# group the spokes into classes, each a coloured arc of the ring the
+# coefficient labels sit on; coefficients in no class come last
+spider_classes:
+  Higgs: [OpD]
+  Diboson: [OpWB]
+
+# restrict the spokes to these coefficients
+# params_to_plot: [OpD, OpWB]
+
+# radial axis: log scale by default, the centre a power of ten below the
+# smallest ratio and the outer circle at 1 unless some fit is worse
+# spider_log: false
+# spider_rmin: 0.001
+# spider_rmax: 1.0
+# spider_radial_lines: [0.001, 0.01, 0.1, 0.5]
+spider_title: '$\mathrm{Ratio\ of\ uncertainties\ to\ the\ analytic\ fit}$'
+
+template_text: |
+    Spider plot
+    ===========
+    {@plot_spider@}
+
+actions_:
+  - report(main=True)

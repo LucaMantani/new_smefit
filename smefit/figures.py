@@ -6,7 +6,7 @@ Functions for creating figures and plots.
 
 import itertools
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 import jax.numpy as jnp
@@ -17,7 +17,7 @@ import scipy.stats
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.patches import Ellipse, Patch, StepPatch
+from matplotlib.patches import Ellipse, Patch, StepPatch, Wedge
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
 
@@ -1053,6 +1053,404 @@ def plot_mass_reach_comparison(
         y_log,
         y_min,
         y_max,
+    )
+
+
+# The circles a spider plot draws by default, as ratios of a width to the
+# baseline's (no improvement, 1, is the outer circle itself), and the markers
+# handed out to the fits drawn on it, one each
+_SPIDER_RADIAL_LINES = (0.001, 0.005, 0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
+_SPIDER_MARKERS = ("o", "s", "^", "D", "v", "P", "X", "*")
+# How many times the radial scale is written around the circle, evenly spaced
+# from the first angle (clockwise from 12 o'clock): once would leave most spokes
+# far from a number to read them against
+_SPIDER_RADIAL_LABEL_ANGLES = 3
+_SPIDER_RADIAL_LABEL_START = np.radians(60.0)
+
+
+def _region_width(pieces: Sequence[tuple[float, float]]) -> float:
+    """The total width of one coefficient's credible region.
+
+    The sum of the widths of its pieces, so a region in several pieces counts
+    only the values it holds, not the gaps between them: a two-fold degenerate
+    solution is as constrained as the two intervals around it. NaN when there
+    is no region, or it has no width (a coefficient held at one value).
+    """
+    width = sum(high - low for low, high in pieces)
+    return width if width > 0 else np.nan
+
+
+def _spider_classes(
+    names: Sequence[str], spider_classes: Mapping[str, Sequence[str]] | None
+) -> tuple[list[str], list[tuple[str, int, int]]]:
+    """The spokes of a spider plot in drawing order, and the classes they
+    fall in.
+
+    Returns the names reordered class by class, in the order of
+    ``spider_classes`` and of each class's own list, those in no class last;
+    and per class with at least one spoke, ``(class, first, last)``, the
+    indices of its first and last spoke in that order.
+    """
+    if not spider_classes:
+        return list(names), []
+    available = set(names)
+    ordered: list[str] = []
+    spans = []
+    for cls, members in spider_classes.items():
+        if isinstance(members, str):
+            members = [members]
+        kept = [
+            m for m in dict.fromkeys(members) if m in available and m not in ordered
+        ]
+        if kept:
+            spans.append((cls, len(ordered), len(ordered) + len(kept) - 1))
+            ordered.extend(kept)
+    ordered.extend(name for name in names if name not in ordered)
+    return ordered, spans
+
+
+def _spider(
+    fits: Sequence[Fit],
+    latex_label: Callable[[str], str],
+    params_to_plot: Sequence[str] | str | None,
+    bounds_levels: float | Sequence[float] | None,
+    interval_types: str | Sequence[str] | None,
+    spider_baseline: str | None,
+    spider_classes: Mapping[str, Sequence[str]] | None,
+    spider_log: bool,
+    spider_rmin: float | None,
+    spider_rmax: float | None,
+    spider_radial_lines: Sequence[float] | None,
+    spider_title: str | None,
+) -> Iterator[tuple[Figure, str]]:
+    """The core of :func:`plot_spider`: one figure per level and interval type."""
+    if len(fits) < 2:
+        raise ValueError(
+            "plot_spider compares fits to a baseline: list at least two under "
+            f"'fits:', got {len(fits)}."
+        )
+    if spider_baseline is None:
+        baseline = fits[0]
+    else:
+        matches = [fit for fit in fits if fit.fit_name == spider_baseline]
+        if not matches:
+            raise ValueError(
+                f"spider_baseline '{spider_baseline}' is not among the fits: "
+                f"{[fit.fit_name for fit in fits]}."
+            )
+        baseline = matches[0]
+    others = [fit for fit in fits if fit is not baseline]
+
+    bounds_levels, interval_types = bounds_settings(bounds_levels, interval_types)
+    # a ratio needs both widths: the spokes are what every fit bounds
+    names = [
+        name
+        for name in baseline.bounded_parameters
+        if all(name in fit.bounded_parameters for fit in others)
+    ]
+    context = ", ".join(fit.fit_name for fit in fits)
+    if not names:
+        raise ValueError(f"The fits {context} bound no coefficient in common.")
+    names = select_params(names, params_to_plot, context=context)
+    radial_lines = sorted(
+        _SPIDER_RADIAL_LINES if spider_radial_lines is None else spider_radial_lines
+    )
+
+    for interval_type in interval_types:
+        for level in bounds_levels:
+            regions = {
+                fit.fit_name: fit.confidence_bounds(level, interval_type, params=names)
+                for fit in fits
+            }
+            reference = {
+                name: _region_width(regions[baseline.fit_name].get(name, []))
+                for name in names
+            }
+            ratios = {
+                fit.fit_name: {
+                    name: _region_width(regions[fit.fit_name].get(name, []))
+                    / reference[name]
+                    for name in names
+                }
+                for fit in others
+            }
+            # a spoke on which some fit has no ratio would break every polygon
+            undrawn = [
+                name
+                for name in names
+                if not all(np.isfinite(ratios[fit.fit_name][name]) for fit in others)
+            ]
+            if undrawn:
+                log.info(
+                    "plot_spider: no width ratio for %s at %s%% (%s), skipping.",
+                    ", ".join(undrawn),
+                    f"{level:.10g}",
+                    interval_type,
+                )
+            spokes = [name for name in names if name not in undrawn]
+            if not spokes:
+                raise ValueError(
+                    f"plot_spider: no coefficient of {context} has a width "
+                    f"ratio to draw at {level:.10g}% ({interval_type})."
+                )
+            spokes, spans = _spider_classes(spokes, spider_classes)
+            values = np.array(
+                [[ratios[fit.fit_name][name] for name in spokes] for fit in others]
+            )
+            yield (
+                _spider_figure(
+                    values,
+                    [latex_label(name) for name in spokes],
+                    [fit.plot_label for fit in others],
+                    [(first, last) for _, first, last in spans],
+                    spider_log,
+                    spider_rmin,
+                    spider_rmax,
+                    radial_lines,
+                    spider_title,
+                ),
+                f"{level:.10g}_{interval_type}",
+            )
+
+
+def _spider_figure(
+    values: np.ndarray,
+    spoke_labels: Sequence[str],
+    fit_labels: Sequence[str],
+    spans: Sequence[tuple[int, int]],
+    log_scale: bool,
+    rmin: float | None,
+    rmax: float | None,
+    radial_lines: Sequence[float],
+    title: str | None,
+) -> Figure:
+    """Draw the ratios ``values``: one row per fit, one column per spoke."""
+    n_spokes = values.shape[1]
+    # the first spoke at 12 o'clock, the others anticlockwise
+    theta = np.linspace(0.0, 2 * np.pi, n_spokes, endpoint=False)
+    closed_theta = np.append(theta, theta[0])
+    step = 2 * np.pi / n_spokes
+
+    if rmax is None:
+        rmax = max(1.0, float(values.max()) * 1.05)
+    if log_scale:
+        if rmin is None:
+            # the centre a power of ten below the smallest ratio, so every
+            # polygon is seen from the middle (0.5: as for the mass reach bars)
+            rmin = 10.0 ** np.floor(np.log10(float(values.min()) * 0.5))
+        if not 0 < rmin < rmax:
+            raise ValueError(
+                f"A logarithmic spider plot needs 0 < spider_rmin < spider_rmax, "
+                f"got {rmin} and {rmax}."
+            )
+    elif rmin is None:
+        rmin = 0.0
+
+    def radius(r: Any) -> np.ndarray:
+        return np.log10(r) if log_scale else np.asarray(r, dtype=float)
+
+    r_lo, r_hi = float(radius(rmin)), float(radius(rmax))
+
+    def outside(fraction: float) -> float:
+        """The radial coordinate ``fraction`` times the circle's radius away
+        from the centre: beyond the circle for a fraction above 1."""
+        return r_lo + (r_hi - r_lo) * fraction
+
+    set_plot_style()
+    fig = Figure(figsize=(13, 13))
+    # room around the circle for the ring of labels; the saved figure is
+    # cropped to what is drawn
+    ax = fig.add_axes((0.15, 0.15, 0.7, 0.7), projection="polar")
+    ax.set_theta_zero_location("N")
+    ax.set_ylim(r_lo, r_hi)
+
+    for idx, row in enumerate(values):
+        color = f"C{idx}"
+        r = radius(np.append(row, row[0]))
+        ax.plot(closed_theta, r, color=color, lw=1.5, zorder=3)
+        ax.fill(closed_theta, r, color=color, alpha=0.25, zorder=2)
+        ax.scatter(
+            theta,
+            r[:-1],
+            marker=_SPIDER_MARKERS[idx % len(_SPIDER_MARKERS)],
+            s=50,
+            color=color,
+            zorder=4,
+        )
+
+    # the circles, their values written between two spokes, a few times round
+    grid = [line for line in radial_lines if rmin < line <= rmax]
+    ax.set_yticks(radius(grid) if grid else [], [])
+    for k in range(_SPIDER_RADIAL_LABEL_ANGLES):
+        # theta runs anticlockwise: clockwise from 12 o'clock is negative. The
+        # labels go half-way between the two spokes nearest the angle, clear
+        # of the markers on them
+        target = (
+            -_SPIDER_RADIAL_LABEL_START + 2 * np.pi * k / _SPIDER_RADIAL_LABEL_ANGLES
+        )
+        angle = step * (np.round(target / step - 0.5) + 0.5)
+        for line in grid:
+            ax.text(
+                angle,
+                float(radius(line)),
+                rf"$\mathbf{{{line:.3g}}}$",
+                fontsize=12,
+                ha="center",
+                va="center",
+                zorder=5,
+            )
+    ax.set_xticks(theta, [])
+    ax.grid(True, color="darkgrey", lw=0.6)
+
+    # the classes as a coloured ring around the circle (of radius 0.5 in axes
+    # units), each arc reaching half-way to the neighbouring spokes; the spoke
+    # labels sit on it, ring or not
+    ring_inner, ring_outer = 0.53, 0.63
+    for idx, (first, last) in enumerate(spans):
+        ax.add_patch(
+            Wedge(
+                (0.5, 0.5),
+                ring_outer,
+                90.0 + np.degrees(step * (first - 0.5)),
+                90.0 + np.degrees(step * (last + 0.5)),
+                width=ring_outer - ring_inner,
+                facecolor=f"C{idx}",
+                alpha=0.3,
+                edgecolor="none",
+                transform=ax.transAxes,
+                clip_on=False,
+            )
+        )
+    label_radius = outside((ring_inner + ring_outer) / 2 / 0.5)  # its middle
+    for angle, label in zip(theta, spoke_labels):
+        ax.text(
+            angle,
+            label_radius,
+            label,
+            fontsize=21,
+            ha="center",
+            va="center",
+            clip_on=False,
+        )
+
+    if title is not None:
+        ax.set_title(title, fontsize=20, pad=95)
+
+    handles = [
+        Line2D(
+            [],
+            [],
+            color=f"C{i}",
+            lw=3,
+            marker=_SPIDER_MARKERS[i % len(_SPIDER_MARKERS)],
+            markersize=10,
+        )
+        for i in range(len(fit_labels))
+    ]
+    ax.legend(
+        handles,
+        fit_labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.15),
+        frameon=False,
+        fontsize=18,
+        ncol=min(4, len(handles)),
+    )
+    return fig
+
+
+@figuregen
+def plot_spider(
+    fits: Sequence,
+    latex_label: Callable,
+    params_to_plot: Sequence | str | None = None,
+    bounds_levels: int | float | Sequence | None = None,
+    interval_types: str | Sequence | None = None,
+    spider_baseline: str | None = None,
+    spider_classes: Mapping | None = None,
+    spider_log: bool = True,
+    spider_rmin: int | float | None = None,
+    spider_rmax: int | float | None = None,
+    spider_radial_lines: Sequence | None = None,
+    spider_title: str | None = None,
+) -> Iterator[tuple[Figure, str]]:
+    """Spider plot of how much each fit shrinks the bounds of a baseline fit.
+
+    One spoke per coefficient; along it, for every fit but the baseline, the
+    width of its credible region divided by the baseline's — 1 on the outer
+    circle is no improvement, 0.1 a tenfold narrower bound. Every fit is a
+    closed, filled polygon of its own colour and marker, legend-labelled with
+    the ``label`` of its ``fits`` entry (its name otherwise).
+
+    The width of a region in several pieces is the sum of theirs, the gaps
+    left out, so a degenerate solution is compared by the values it allows.
+    The spokes are the coefficients every fit bounds; one on which some fit
+    has no width, or the baseline a zero width, is left out and logged.
+
+    Parameters
+    ----------
+    fits : list of smefit.fit_result.Fit
+        Previously run fits, loaded from disk: the baseline and at least one
+        to compare with it.
+    latex_label : Callable[[str], str]
+        Writes a name in LaTeX (the ``latex_label`` resource).
+    params_to_plot : list of str, optional
+        Restrict the spokes to these coefficients, in this order,
+        anticlockwise from 12 o'clock (``spider_classes`` reorders them by
+        class). All of them by default.
+    bounds_levels : float or list of float, optional
+        The confidence levels, in percent, 68 and 95 by default — the same key
+        the bounds plots and tables read. One figure per level, as two levels'
+        ratios on the same spokes would not be told apart.
+    interval_types : str or list of str, optional
+        ``eti`` (the default) and/or ``hdi``, as for
+        :func:`plot_coefficient_bounds`. One figure per level and type, each
+        yielded with the suffix ``<level>_<type>``, e.g. ``95_eti``.
+    spider_baseline : str, optional
+        The ``name`` of the ``fits`` entry the others are compared with; the
+        first entry by default. It is not drawn itself.
+    spider_classes : dict of str to list of str, optional
+        Groups of coefficients, e.g. ``{Top: [OtG, OtW], Higgs: [OpG]}``:
+        the spokes are ordered class by class, in the order given, each class
+        a coloured arc of the ring the coefficient labels sit on. The class
+        names are not drawn: the arcs only group the spokes. Coefficients in
+        no class come last, with no arc. None by default.
+    spider_log : bool, optional
+        Logarithmic radial scale, the default: the ratios typically span
+        several decades.
+    spider_rmin : float, optional
+        The ratio at the centre. On the log scale, by default, the power of
+        ten below the smallest ratio drawn; on the linear scale, 0.
+    spider_rmax : float, optional
+        The ratio on the outer circle: 1 by default, further when some fit is
+        less constraining than the baseline.
+    spider_radial_lines : list of float, optional
+        The ratios at which circles are drawn and labelled, by default
+        ``0.001, 0.005, 0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8``; only those
+        within range are shown.
+    spider_title : str, optional
+        A title above the plot, e.g.
+        ``'$\\mathrm{Ratio\\ to\\ HL\\text{-}LHC}$'``. None by default.
+
+    Raises
+    ------
+    ValueError
+        If fewer than two fits are given, ``spider_baseline`` names none of
+        them, they share no coefficient, or none has a ratio to draw.
+    """
+    return _spider(
+        fits,
+        latex_label,
+        params_to_plot,
+        bounds_levels,
+        interval_types,
+        spider_baseline,
+        spider_classes,
+        spider_log,
+        spider_rmin,
+        spider_rmax,
+        spider_radial_lines,
+        spider_title,
     )
 
 

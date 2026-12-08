@@ -115,6 +115,8 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Plot the marginal posterior of every coefficient of one fit.
 - `plot_posterior_histograms_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, n_bins: int = 30, shared_bins: bool = False, n_cols: int = 4) -> matplotlib.figure.Figure`
   - Overlay the marginal posteriors of several fits, one panel per coefficient.
+- `plot_spider(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, interval_types: str | collections.abc.Sequence | None = None, spider_baseline: str | None = None, spider_classes: collections.abc.Mapping | None = None, spider_log: bool = True, spider_rmin: int | float | None = None, spider_rmax: int | float | None = None, spider_radial_lines: collections.abc.Sequence | None = None, spider_title: str | None = None) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`
+  - Spider plot of how much each fit shrinks the bounds of a baseline fit.
 
 ### `smefit.utils_actions`
 

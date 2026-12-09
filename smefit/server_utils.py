@@ -791,7 +791,7 @@ class Uploader:
             self._client.upload_sync(remote_path=remote, local_path=str(local_path))
             log.info("Upload complete.")
             misc_reg = _read_misc_registry(self._client)
-            entry = {
+            entry: dict[str, Any] = {
                 "uploaded_at": datetime.datetime.now().isoformat(timespec="seconds"),
                 "uploaded_by": self._uploader_name,
             }

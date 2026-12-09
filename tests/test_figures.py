@@ -26,6 +26,7 @@ from matplotlib.patches import Ellipse, Rectangle
 
 from smefit import credible_intervals
 from smefit import figures as figures_mod
+from smefit.core import Coefficient, CoefficientGroup, DataGroup, TheoryGroup
 from smefit.figures import (
     _density_level,
     _gaussian_ellipse,
@@ -34,8 +35,11 @@ from smefit.figures import (
     plot_chi2_scan,
     plot_coefficient_bounds,
     plot_coefficient_bounds_comparison,
+    plot_data_theory_comparison,
     plot_fisher_diagonals_heatmap,
     plot_global_information_heatmap,
+    plot_mass_reach,
+    plot_mass_reach_comparison,
     plot_pca_components_heatmap,
     plot_pca_spectrum,
     plot_posterior_contours,
@@ -47,6 +51,8 @@ from smefit.figures import (
 from smefit.fisher import _fisher_in_pca_basis
 from smefit.fit_result import Fit, FitResult, FitResultGroup
 from smefit.latex_labels import make_latex_label
+from smefit.loader import load_dataset, load_theory
+from smefit.model import EFTModel
 from smefit.pca import PCA
 from smefit.tables import fisher_diagonals_normalised
 
@@ -1103,6 +1109,90 @@ def test_plot_coefficient_bounds_symlog_axis_and_limits() -> None:
     assert ax.get_xlim() == (-5.0, 5.0)
 
 
+def _unit_and_narrow_fit(narrow_width: float, fit_name: str = "my_fit") -> Fit:
+    """``OpA`` uniform on [0, 1] and ``OpZZ`` uniform on [0, narrow_width]: the
+    second row is that much narrower than the first."""
+    unit = np.linspace(0.0, 1.0, 1001)
+    return _bounds_fit(
+        samples={"OpA": list(unit), "OpZZ": list(narrow_width * unit)},
+        fit_name=fit_name,
+    )
+
+
+def _row_bars(
+    ax: matplotlib.axes.Axes, label: str
+) -> list[tuple[float, float, float, float]]:
+    """The bars of the row labelled *label*, thinnest (widest level) first."""
+    ticks = dict(zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()))
+    row = [bar for bar in _bars(ax) if abs(bar[0] - ticks[label]) < 0.5]
+    return sorted(row, key=lambda bar: bar[3])
+
+
+def test_plot_coefficient_bounds_rescales_a_row_much_narrower_than_the_widest() -> None:
+    """A row 300 times narrower than the widest would be a dot on its axis:
+    it is drawn 100 times larger, every level by the same factor, and its
+    label says so. The widest row is the reference and is left alone."""
+    fit = _unit_and_narrow_fit(0.003)
+    fig = _one_figure(
+        plot_coefficient_bounds, fit, latex_label=_plain, bounds_levels=[68, 95]
+    )
+
+    ax = fig.axes[0]
+    scaled = r"$10^{2}$ OpZZ"
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", scaled]
+    for label, name, factor in [("OpA", "OpA", 1.0), (scaled, "OpZZ", 100.0)]:
+        drawn = [
+            edge for _, low, high, _ in _row_bars(ax, label) for edge in (low, high)
+        ]
+        expected = [
+            factor * edge
+            for level in (95.0, 68.0)
+            for edge in fit.confidence_bounds(level)[name][0]
+        ]
+        assert drawn == pytest.approx(expected)
+
+
+def test_plot_coefficient_bounds_writes_a_factor_of_ten_without_an_exponent() -> None:
+    fig = _one_figure(
+        plot_coefficient_bounds, _unit_and_narrow_fit(0.03), latex_label=_plain
+    )
+
+    labels = [t.get_text() for t in fig.axes[0].get_yticklabels()]
+    assert labels == ["OpA", r"$10$ OpZZ"]
+
+
+def test_plot_coefficient_bounds_rescaling_can_be_switched_off() -> None:
+    """Without it every row is drawn as the fit has it, under its plain label."""
+    fit = _unit_and_narrow_fit(0.003)
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        rescale_bounds=False,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", "OpZZ"]
+    [(_, low, high, _)] = _row_bars(ax, "OpZZ")
+    assert (low, high) == pytest.approx(fit.confidence_bounds(95.0)["OpZZ"][0])
+
+
+def test_plot_coefficient_bounds_does_not_rescale_on_a_symlog_axis() -> None:
+    """The symmetric log axis is the other way to read bounds decades apart:
+    rows keep their values there, or the axis would no longer mean anything."""
+    fit = _unit_and_narrow_fit(0.003)
+    fig = _one_figure(
+        plot_coefficient_bounds, fit, latex_label=_plain, bounds_levels=95, x_log=True
+    )
+
+    ax = fig.axes[0]
+    assert ax.get_xscale() == "symlog"
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", "OpZZ"]
+    [(_, low, high, _)] = _row_bars(ax, "OpZZ")
+    assert (low, high) == pytest.approx(fit.confidence_bounds(95.0)["OpZZ"][0])
+
+
 def test_plot_coefficient_bounds_rejects_empty_levels() -> None:
     with pytest.raises(ValueError, match="bounds_levels"):
         _one_figure(
@@ -1134,9 +1224,242 @@ def test_plot_coefficient_bounds_comparison_rows_are_the_union_of_the_fits() -> 
     assert legend[:2] == ["$\\mathrm{Both}$", "only_b"]
 
 
+def test_plot_coefficient_bounds_comparison_rescales_a_row_by_one_factor() -> None:
+    """Two fits on the same row are there to be compared, so they share the
+    row's factor: the one its widest fit needs. On its own the tighter fit
+    would have been drawn 100 times larger, and looked as loose as the other."""
+    loose = _unit_and_narrow_fit(0.03, fit_name="loose")
+    tight = _unit_and_narrow_fit(0.003, fit_name="tight")
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [loose, tight],
+        latex_label=_plain,
+        bounds_levels=95,
+    )
+
+    ax = fig.axes[0]
+    scaled = r"$10$ OpZZ"
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", scaled]
+    # the first fit sits on the upper offset of the row
+    upper, lower = sorted(_row_bars(ax, scaled), key=lambda bar: -bar[0])
+    for (_, low, high, _), fit in [(upper, loose), (lower, tight)]:
+        expected = [10.0 * edge for edge in fit.confidence_bounds(95.0)["OpZZ"][0]]
+        assert [low, high] == pytest.approx(expected)
+
+
+def test_plot_coefficient_bounds_comparison_rescaling_can_be_switched_off() -> None:
+    loose = _unit_and_narrow_fit(0.03, fit_name="loose")
+    tight = _unit_and_narrow_fit(0.003, fit_name="tight")
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [loose, tight],
+        latex_label=_plain,
+        bounds_levels=95,
+        rescale_bounds=False,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", "OpZZ"]
+    upper, lower = sorted(_row_bars(ax, "OpZZ"), key=lambda bar: -bar[0])
+    for (_, low, high, _), fit in [(upper, loose), (lower, tight)]:
+        assert (low, high) == pytest.approx(fit.confidence_bounds(95.0)["OpZZ"][0])
+
+
 def test_plot_coefficient_bounds_comparison_rejects_no_fits() -> None:
     with pytest.raises(ValueError, match="fits is empty"):
         _one_figure(plot_coefficient_bounds_comparison, [], latex_label=_plain)
+
+
+# ---------------------------------------------------------------------------
+# plot_mass_reach / plot_mass_reach_comparison
+# ---------------------------------------------------------------------------
+
+
+def _reach_bars(ax: matplotlib.axes.Axes) -> list[tuple[float, float, float]]:
+    """Every bar drawn, as ``(x centre, height, alpha)``."""
+    return [
+        (p.get_x() + p.get_width() / 2, p.get_height(), p.get_alpha())
+        for p in ax.patches
+        if isinstance(p, Rectangle)
+    ]
+
+
+@pytest.mark.parametrize(
+    "pieces, expected",
+    [
+        ([(-0.25, 0.25)], 2.0),  # half-width 1/4
+        ([(1.0, 3.0)], 1.0),  # off zero: the width counts, not the position
+        ([(-2.0, -1.0), (1.0, 2.0)], 2**-0.5),  # outermost edges, gap included
+        ([], np.nan),
+        ([(1.0, 1.0)], np.nan),  # no width
+    ],
+)
+def test_reach_from_pieces_is_one_over_root_half_width(pieces, expected) -> None:
+    assert figures_mod._reach_from_pieces(pieces) == pytest.approx(
+        expected, nan_ok=True
+    )
+
+
+def test_plot_mass_reach_draws_one_bar_per_coefficient_and_level() -> None:
+    """The narrowest level is the tallest bar, drawn faintest under the wider."""
+    fit = _bounds_fit()
+    fig = _one_figure(
+        plot_mass_reach,
+        fit,
+        latex_label=make_latex_label({"OpA": "$c_A$"}),
+        bounds_levels=[95, 68],
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["$c_A$", r"$\mathrm{OpZZ}$"]
+    assert ax.get_yscale() == "log"
+    bars = _reach_bars(ax)
+    assert len(bars) == 4
+    expected = {
+        level: figures_mod._reach_from_pieces(fit.confidence_bounds(level)["OpA"])
+        for level in (68.0, 95.0)
+    }
+    op_a = sorted((b for b in bars if b[0] < 0.5), key=lambda b: b[2])
+    assert [h for _, h, _ in op_a] == pytest.approx([expected[68.0], expected[95.0]])
+    assert expected[68.0] > expected[95.0]
+
+
+def test_plot_mass_reach_skips_a_coefficient_without_width(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fit = _bounds_fit()
+    monkeypatch.setattr(
+        fit,
+        "confidence_bounds",
+        lambda level, interval_type, params: {"OpA": [(-1.0, 1.0)], "OpZZ": [(0, 0)]},
+    )
+
+    fig = _one_figure(plot_mass_reach, fit, latex_label=_plain, bounds_levels=95)
+
+    [(x, height, _)] = _reach_bars(fig.axes[0])
+    assert x == pytest.approx(0.0)
+    assert height == pytest.approx(1.0)
+
+
+def test_plot_mass_reach_keeps_params_to_plot_and_axis_options() -> None:
+    fig = _one_figure(
+        plot_mass_reach,
+        _bounds_fit(),
+        latex_label=_plain,
+        params_to_plot=["OpZZ", "OpA"],
+        y_log=False,
+        y_min=0.0,
+        y_max=5.0,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["OpZZ", "OpA"]
+    assert ax.get_yscale() == "linear"
+    assert ax.get_ylim() == (0.0, 5.0)
+
+
+@pytest.mark.parametrize(
+    "shortest_interval, expected_bottom",
+    [
+        ((-0.04, 0.04), 1.0),  # 5 TeV -> starts at 1 TeV
+        ((-1.0, 1.0), 0.1),  # 1 TeV (on a power of 10) -> drops to 0.1 TeV
+    ],
+)
+def test_plot_mass_reach_log_axis_starts_a_decade_below_the_shortest_bar(
+    monkeypatch: pytest.MonkeyPatch,
+    shortest_interval: tuple[float, float],
+    expected_bottom: float,
+) -> None:
+    """Autoscaling a log axis would cut every bar at the shortest one."""
+    fit = _bounds_fit()
+    monkeypatch.setattr(
+        fit,
+        "confidence_bounds",
+        lambda level, interval_type, params: {
+            "OpA": [shortest_interval],
+            "OpZZ": [(-1e-4, 1e-4)],  # 100 TeV
+        },
+    )
+
+    fig = _one_figure(plot_mass_reach, fit, latex_label=_plain, bounds_levels=95)
+
+    assert fig.axes[0].get_ylim()[0] == pytest.approx(expected_bottom)
+
+
+def test_plot_mass_reach_yields_one_figure_per_interval_type() -> None:
+    suffixes = [
+        suffix
+        for _, suffix in plot_mass_reach(
+            _bounds_fit(), latex_label=_plain, interval_types=["eti", "hdi"]
+        )
+    ]
+    assert suffixes == ["eti", "hdi"]
+
+
+def test_plot_mass_reach_comparison_groups_are_the_union_of_the_fits() -> None:
+    grid = list(np.linspace(0.0, 1.0, 101))
+    both = _bounds_fit(fit_name="both", label="$\\mathrm{Both}$")
+    only_b = _bounds_fit(samples={"OpB": grid}, fit_name="only_b")
+
+    fig = _one_figure(
+        plot_mass_reach_comparison,
+        [both, only_b],
+        latex_label=_plain,
+        bounds_levels=95,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["OpA", "OpZZ", "OpB"]
+    bars = _reach_bars(ax)
+    assert len(bars) == 3
+    # each fit off the group centre, on opposite sides
+    xs = sorted(x for x, *_ in bars)
+    assert xs[0] < 0 < xs[1] < 1 < xs[2]
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend[:2] == ["$\\mathrm{Both}$", "only_b"]
+
+
+def test_plot_mass_reach_comparison_rejects_no_fits() -> None:
+    with pytest.raises(ValueError, match="fits is empty"):
+        _one_figure(plot_mass_reach_comparison, [], latex_label=_plain)
+
+
+def test_plot_mass_reach_graph_resolves(tmp_path):
+    """The template runcard resolves through reportengine, which checks the
+    annotations that calling the provider directly skips."""
+    import yaml
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    template = Path(__file__).parents[1] / "template_runcards/mass_reach_plot.yaml"
+    runcard = yaml.safe_load(template.read_text())
+    template_text = runcard.pop("template_text")
+    assert "{@plot_mass_reach_comparison@}" in template_text
+    assert "{@plot_mass_reach@}" in template_text
+    for entry in runcard["fits"]:
+        folder = tmp_path / entry["name"]
+        _fit(samples={"OpA": _GAUSS, "OpZZ": _GAUSS}).fit_results.write(folder)
+        (folder / "input").mkdir()
+        (folder / "input" / "runcard.yaml").write_text(
+            yaml.safe_dump({"actions_": ["run_analytic_fit"]})
+        )
+        entry["path"] = str(tmp_path)
+
+    config = smefitAPI.config_class(runcard, environment=smefitAPI.loadedenv)
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [
+            FuzzyTarget("plot_mass_reach_comparison", (), (), ()),
+            FuzzyTarget("plot_mass_reach", ("fits",), (), ()),
+        ],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
 
 
 # ---------------------------------------------------------------------------
@@ -1780,3 +2103,374 @@ def test_plot_coefficient_bounds_draws_a_fit_in_the_pca_basis() -> None:
         (0.025 / _ROOT_HALF, 0.975 / _ROOT_HALF)
     )
     assert drawn[ticks["PC2"]] == pytest.approx((0.0, 0.0), abs=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# plot_data_theory_comparison
+# ---------------------------------------------------------------------------
+
+_TESTDATA = {"name": "TESTDATA", "order": "NLO"}
+
+
+@pytest.fixture
+def comparison_setup(fixtures_data_path, fixtures_theory_path):
+    """The fixture dataset, its theory and a linear model in OpA and OpB."""
+    data = DataGroup([load_dataset(fixtures_data_path, _TESTDATA)])
+    theory = TheoryGroup([load_theory(fixtures_theory_path, _TESTDATA)])
+    coefficients = CoefficientGroup([Coefficient("OpA"), Coefficient("OpB")])
+    model = EFTModel(theory, coefficients, use_quad=False)
+    return {
+        "data": data,
+        "theory": theory,
+        "eft_model": model,
+        "coefficients": coefficients,
+        "fit_covmat": data.exp_covmat,
+    }
+
+
+def _comparison_fit(**kwargs):
+    kwargs.setdefault("free", ("OpA", "OpB"))
+    kwargs.setdefault("samples", {"OpA": [0.0, 1.0, 2.0], "OpB": [0.0, 0.0, 0.0]})
+    return _fit(**kwargs)
+
+
+def _plot_comparison(
+    fit,
+    data,
+    theory,
+    eft_model,
+    coefficients,
+    fit_covmat,
+    use_theory_covmat=False,
+    latex_label=None,
+):
+    """plot_data_theory_comparison with the inputs fitcontext would give it.
+
+    The best-fit point is the fit's, in free-coefficient order, as
+    produce_fitcontext builds it.
+    """
+    best_fit_point = jnp.array(
+        [fit.fit_results.best_fit_point[name] for name in coefficients.free_names]
+    )
+    return plot_data_theory_comparison(
+        fit,
+        data,
+        eft_model,
+        fit_covmat,
+        best_fit_point,
+        latex_label or make_latex_label(),
+        use_theory_covmat,
+    )
+
+
+def test_plot_data_theory_comparison_yields_one_figure_per_dataset(comparison_setup):
+    figs = list(_plot_comparison(_comparison_fit(), **comparison_setup))
+
+    assert [name for _, name in figs] == ["TESTDATA"]
+    fig = figs[0][0]
+    assert len(fig.axes) == 2
+    assert fig.axes[0].get_title() == r"$\mathrm{TESTDATA}$"
+
+
+def test_plot_data_theory_comparison_draws_data_sm_and_eft(comparison_setup):
+    fit = _comparison_fit(label="My fit")
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+
+    ax, ax_ratio = fig.axes
+    assert _legend_texts(ax) == [
+        r"$\mathrm{SM},\ \chi^2/N_{\rm dat} = 5912.41$",
+        r"My fit, $\chi^2/N_{\rm dat} = 5912.41$",
+        r"$\mathrm{Data,\ stat.} + \mathrm{syst.}$",
+    ]
+
+    np.testing.assert_allclose(_stairs(ax, "sm").values, [10.0, 20.0, 30.0])
+    # best-fit point is OpA = OpB = 0, where the EFT is the SM
+    np.testing.assert_allclose(_stairs(ax, "eft").values, [10.0, 20.0, 30.0])
+    np.testing.assert_allclose(_data_points(ax), [1.0, 2.0, 3.0])
+    # the ratio panel is normalised to the SM
+    np.testing.assert_allclose(_stairs(ax_ratio, "sm").values, 1.0)
+
+
+def test_plot_data_theory_comparison_spans_every_bin_edge_to_edge(comparison_setup):
+    """The predictions are drawn across the whole of each bin, the outermost
+    ones included, and the axis ends where the bins do."""
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    ax = fig.axes[0]
+    for gid in ("sm", "sm_band", "eft", "eft_band"):
+        np.testing.assert_allclose(_stairs(ax, gid).edges, [0.5, 1.5, 2.5, 3.5])
+    assert ax.get_xlim() == (0.5, 3.5)
+    # the central lines do not drop to zero at the ends of the axis
+    for gid in ("sm", "eft"):
+        assert _stairs(ax, gid).baseline is None
+
+
+def test_plot_data_theory_comparison_evaluates_the_best_fit_point(comparison_setup):
+    fit = _comparison_fit()
+    fit.fit_results.best_fit_point["OpA"] = 1.0
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+
+    # SM + OpA * lin(OpA), with lin(OpA) = [1, 2, 3]
+    np.testing.assert_allclose(_stairs(fig.axes[0], "eft").values, [11.0, 22.0, 33.0])
+
+
+def _stairs(ax, gid):
+    """The data (values, edges, baseline) of the stairs artist tagged *gid*."""
+    (patch,) = (p for p in ax.patches if p.get_gid() == gid)
+    return patch.get_data()
+
+
+def _data_errorbar(ax):
+    (container,) = (c for c in ax.containers if hasattr(c, "has_yerr"))
+    return container
+
+
+def _data_points(ax):
+    return _data_errorbar(ax).lines[0].get_ydata()
+
+
+def _data_errors(ax):
+    """Half the height of each data error bar."""
+    segments = _data_errorbar(ax).lines[2][0].get_segments()
+    return [abs(seg[1][1] - seg[0][1]) / 2 for seg in segments]
+
+
+def _legend_texts(ax):
+    return [text.get_text() for text in ax.get_legend().get_texts()]
+
+
+def _legend_chi2(ax):
+    """The chi2/N_dat values in the SM and EFT legend entries, in that order."""
+    return [float(label.split("=")[1].strip(" $")) for label in _legend_texts(ax)[:2]]
+
+
+def test_plot_data_theory_comparison_error_bar_is_the_total_experimental_error(
+    comparison_setup,
+):
+    """One error bar per point: statistical and systematic in quadrature."""
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    np.testing.assert_allclose(
+        _data_errors(fig.axes[0]),
+        np.sqrt(np.diag(np.asarray(comparison_setup["data"].exp_covmat))),
+        rtol=1e-6,
+    )
+
+
+def test_plot_data_theory_comparison_draws_the_ratio_to_a_negative_sm(
+    comparison_setup,
+):
+    """Dividing by a negative SM flips the ratio, not the sign of the error."""
+    theory = comparison_setup["theory"]
+    theory.sm_pred = -theory.sm_pred
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    ratio = fig.axes[1]
+    np.testing.assert_allclose(_stairs(ratio, "sm").values, 1.0)
+    exp_err = np.sqrt(np.diag(np.asarray(comparison_setup["data"].exp_covmat)))
+    np.testing.assert_allclose(
+        _data_errors(ratio), exp_err / [10.0, 20.0, 30.0], rtol=1e-6
+    )
+
+
+def test_plot_data_theory_comparison_drops_an_absent_theory_error(comparison_setup):
+    theory = comparison_setup["theory"]
+    theory.sm_covmat = jnp.zeros_like(theory.sm_covmat)
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    # no SM band to draw
+    assert not [p for p in fig.axes[0].patches if p.get_gid() == "sm_band"]
+
+
+_LIN = np.array([1.0, 2.0, 3.0])  # linear OpA correction in the fixture
+_SM = np.array([10.0, 20.0, 30.0])
+
+
+def test_plot_data_theory_comparison_eft_band_spans_the_posterior(comparison_setup):
+    """Without the theory uncertainty the band is the 16th-84th percentiles of
+    the predictions over the posterior, the theory covmat notwithstanding."""
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    band = _stairs(fig.axes[0], "eft_band")
+
+    # OpA samples [0, 1, 2], OpB 0: percentiles at OpA = 0.32 and 1.68
+    np.testing.assert_allclose(band.baseline, _SM + 0.32 * _LIN, rtol=1e-5)
+    np.testing.assert_allclose(band.values, _SM + 1.68 * _LIN, rtol=1e-5)
+
+
+def test_plot_data_theory_comparison_eft_band_follows_quadratic_corrections(
+    comparison_setup,
+):
+    """With quadratic corrections the band is the percentiles of the full
+    predictions, so a posterior symmetric about zero gives a band that is not
+    symmetric about the best fit."""
+    theory = comparison_setup["theory"]
+    model = EFTModel(theory, comparison_setup["coefficients"], use_quad=True)
+    comparison_setup["eft_model"] = model
+    opa = np.array([-1.0, -0.5, 0.0, 0.5, 1.0])
+    fit = _comparison_fit(samples={"OpA": list(opa), "OpB": [0.0] * len(opa)})
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+    band = _stairs(fig.axes[0], "eft_band")
+
+    quad = np.array([0.1, 0.2, 0.3])  # OpA*OpA in the fixture
+    predictions = _SM + np.outer(opa, _LIN) + np.outer(opa**2, quad)
+    low, high = np.percentile(predictions, [16, 84], axis=0)
+    np.testing.assert_allclose(band.baseline, low, rtol=1e-5)
+    np.testing.assert_allclose(band.values, high, rtol=1e-5)
+    # best fit OpA = 0 is the SM; the quadratic term only pushes upwards
+    assert np.all(band.values - _SM > _SM - band.baseline)
+
+
+def test_plot_data_theory_comparison_eft_band_samples_the_theory_error(
+    comparison_setup,
+):
+    """With use_theory_covmat each sample gets a draw of the theory error: on
+    a posterior pinned at the SM, the band is the SM theory uncertainty."""
+    fit = _comparison_fit(samples={"OpA": [0.0] * 20000, "OpB": [0.0] * 20000})
+    ((fig, _),) = _plot_comparison(fit, use_theory_covmat=True, **comparison_setup)
+    band = _stairs(fig.axes[0], "eft_band")
+
+    th = np.array([0.1, 0.2, 0.3])  # sqrt of the fixture theory covmat diagonal
+    z = 0.9945  # the 84th percentile of a standard normal
+    np.testing.assert_allclose(band.values - _SM, z * th, rtol=0.05)
+    np.testing.assert_allclose(_SM - band.baseline, z * th, rtol=0.05)
+
+
+def test_plot_data_theory_comparison_eft_band_is_reproducible(comparison_setup):
+    fit = _comparison_fit()
+    bands = [
+        _stairs(fig.axes[0], "eft_band")
+        for ((fig, _),) in (
+            _plot_comparison(fit, use_theory_covmat=True, **comparison_setup)
+            for _ in range(2)
+        )
+    ]
+    np.testing.assert_array_equal(bands[0].values, bands[1].values)
+    np.testing.assert_array_equal(bands[0].baseline, bands[1].baseline)
+
+
+def test_plot_data_theory_comparison_rejects_a_fit_without_samples(
+    comparison_setup,
+):
+    fit = _comparison_fit()
+    fit.fit_results.samples = None
+    with pytest.raises(ValueError, match="posterior samples"):
+        list(_plot_comparison(fit, **comparison_setup))
+
+
+def test_plot_data_theory_comparison_reports_the_chi2_per_point(comparison_setup):
+    fit = _comparison_fit()
+    fit.fit_results.best_fit_point["OpA"] = 1.0
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+
+    covmat = np.asarray(comparison_setup["data"].exp_covmat)
+    cv = np.array([1.0, 2.0, 3.0])
+    for prediction, shown in zip(
+        ([10.0, 20.0, 30.0], [11.0, 22.0, 33.0]), _legend_chi2(fig.axes[0])
+    ):
+        residuals = cv - np.array(prediction)
+        expected = residuals @ np.linalg.inv(covmat) @ residuals / 3
+        assert shown == pytest.approx(expected, rel=1e-2)
+
+
+def test_plot_data_theory_comparison_chi2_follows_fit_covmat(comparison_setup):
+    """Doubling the fit's covariance halves the chi2 shown: it is the
+    likelihood's, not one rebuilt from exp_covmat."""
+    fit = _comparison_fit()
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+    baseline = _legend_chi2(fig.axes[0])
+
+    comparison_setup["fit_covmat"] = 2 * comparison_setup["data"].exp_covmat
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+    np.testing.assert_allclose(
+        _legend_chi2(fig.axes[0]), np.array(baseline) / 2, rtol=1e-2
+    )
+
+
+def test_plot_data_theory_comparison_sm_chi2_is_that_of_the_sm_drawn(
+    comparison_setup,
+):
+    """A fixed nonzero coefficient shifts every EFT prediction, the one at
+    zero free coefficients included, but not the SM: the SM chi2 is that of
+    the SM line, not of the model with its free coefficients at zero."""
+    coefficients = CoefficientGroup(
+        [Coefficient("OpA"), Coefficient("OpB", free=False, value=1.0)]
+    )
+    comparison_setup["coefficients"] = coefficients
+    comparison_setup["eft_model"] = EFTModel(
+        comparison_setup["theory"], coefficients, use_quad=False
+    )
+    fit = _comparison_fit(free=("OpA",), samples={"OpA": [0.0, 1.0, 2.0]})
+    ((fig, _),) = _plot_comparison(fit, **comparison_setup)
+
+    covmat = np.asarray(comparison_setup["data"].exp_covmat)
+    residuals = np.array([1.0, 2.0, 3.0]) - _SM
+    expected = residuals @ np.linalg.inv(covmat) @ residuals / 3
+    assert _legend_chi2(fig.axes[0])[0] == pytest.approx(expected, rel=1e-2)
+
+
+def test_plot_data_theory_comparison_leaves_no_figure_open_in_pyplot(
+    comparison_setup,
+):
+    """reportengine never closes the figures a @figuregen yields, so they must
+    not be registered with pyplot, or a report with many datasets warns about
+    (and holds on to) more than 20 open figures."""
+    list(_plot_comparison(_comparison_fit(), **comparison_setup))
+    assert plt.get_fignums() == []
+
+
+def test_plot_data_theory_comparison_title_escapes_the_dataset_name(
+    comparison_setup,
+):
+    for group in ("data", "theory"):
+        comparison_setup[group].names = ["ATLAS_tt_13TeV"]
+    ((fig, _),) = _plot_comparison(_comparison_fit(), **comparison_setup)
+    assert fig.axes[0].get_title() == r"$\mathrm{ATLAS\_tt\_13TeV}$"
+
+
+def test_plot_data_theory_comparison_title_takes_a_latex_labels_override(
+    comparison_setup,
+):
+    ((fig, _),) = _plot_comparison(
+        _comparison_fit(),
+        **comparison_setup,
+        latex_label=make_latex_label({"TESTDATA": r"$t\bar{t}$"}),
+    )
+    assert fig.axes[0].get_title() == r"$t\bar{t}$"
+
+
+def test_plot_data_theory_comparison_graph_resolves(
+    tmp_path, fixtures_data_path, fixtures_theory_path
+):
+    """The action's graph resolves through reportengine under fits::fitcontext.
+
+    Calling the provider directly skips check_types and the name resolution of
+    its parameters; resolving the target without executing it does not.
+    """
+    import yaml
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    prior = {"dist": "uniform", "low": -1.0, "high": 1.0}
+    fit_runcard = {
+        "data_path": str(fixtures_data_path),
+        "theory_path": str(fixtures_theory_path),
+        "datasets": [_TESTDATA],
+        "coefficients": {
+            "OpA": {"free": True, "prior": prior},
+            "OpB": {"free": True, "prior": prior},
+        },
+        "actions_": ["run_analytic_fit"],
+    }
+    fit_dir = tmp_path / "my_fit"
+    _comparison_fit().fit_results.write(fit_dir)
+    (fit_dir / "input").mkdir()
+    (fit_dir / "input" / "runcard.yaml").write_text(yaml.safe_dump(fit_runcard))
+
+    # under fitcontext the setup is the fit's: the runcard need only name it
+    runcard = {"fits": [{"name": "my_fit", "path": str(tmp_path)}]}
+    config = smefitAPI.config_class(runcard, environment=smefitAPI.loadedenv)
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget("plot_data_theory_comparison", ("fits", "fitcontext"), (), ())],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()

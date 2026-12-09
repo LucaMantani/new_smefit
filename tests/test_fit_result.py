@@ -105,6 +105,36 @@ def test_std_with_samples():
 
 
 # ---------------------------------------------------------------------------
+# posterior_array
+# ---------------------------------------------------------------------------
+
+
+def test_posterior_array_has_a_row_per_sample_and_a_column_per_name():
+    samples = {
+        "OpA": jnp.array([0.0, 1.0, 2.0]),
+        "OpB": jnp.array([5.0, 6.0, 7.0]),
+    }
+    fr = _make_result(free=["OpB", "OpA"], samples=samples)
+
+    np.testing.assert_array_equal(
+        fr.posterior_array(), [[5.0, 0.0], [6.0, 1.0], [7.0, 2.0]]
+    )
+    np.testing.assert_array_equal(fr.posterior_array(["OpA"]), [[0.0], [1.0], [2.0]])
+
+
+def test_posterior_array_no_samples():
+    fr = _make_result(samples=None)
+    with pytest.raises(ValueError, match="no posterior samples"):
+        fr.posterior_array()
+
+
+def test_posterior_array_names_the_missing_coefficients():
+    fr = _make_result(free=["OpA"], samples={"OpA": jnp.array([0.0, 1.0])})
+    with pytest.raises(ValueError, match=r"posterior samples for \['OpZ'\]"):
+        fr.posterior_array(["OpA", "OpZ"])
+
+
+# ---------------------------------------------------------------------------
 # correlations property
 # ---------------------------------------------------------------------------
 
@@ -179,6 +209,33 @@ def test_correlations_of_a_frozen_parameter_are_nan():
     assert corr.loc["OpA", "OpA"] == pytest.approx(1.0, abs=1e-5)
     assert math.isnan(corr.loc["OpA", "OpB"])
     assert math.isnan(corr.loc["OpB", "OpB"])
+
+
+# ---------------------------------------------------------------------------
+# print_summary
+# ---------------------------------------------------------------------------
+
+
+def test_print_summary_with_prior(capsys):
+    fr = FitResult(
+        free_parameters=["OpA"],
+        best_fit_point={"OpA": 1.25, "OpDerived": 0.5},
+        max_loglikelihood=-3.0,
+        num_data=8,
+        logz=-10.5,
+        samples={
+            "OpA": jnp.array([1.0, 1.25, 1.5]),
+            "OpDerived": jnp.array([0.4, 0.5, 0.6]),
+        },
+        prior_specs={"OpA": {"dist": "uniform", "low": -2.0, "high": 2.0}},
+    )
+    fr.print_summary()
+    out = capsys.readouterr().out
+    assert "Fit Result" in out
+    assert "OpA" in out
+    assert "OpDerived" in out
+    assert "log Z" in out
+    assert "Prior" in out
 
 
 # ---------------------------------------------------------------------------

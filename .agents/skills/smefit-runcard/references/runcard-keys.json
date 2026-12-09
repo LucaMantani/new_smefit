@@ -58,6 +58,8 @@
     "datasets_chi2_comparison_table",
     "plot_coefficient_bounds",
     "plot_coefficient_bounds_comparison",
+    "plot_mass_reach",
+    "plot_mass_reach_comparison",
     "plot_posterior_contours",
     "plot_posterior_contours_comparison",
     "plot_posterior_correlations",
@@ -102,6 +104,7 @@
     "n_samples",
     "n_steps",
     "params_to_plot",
+    "rescale_bounds",
     "round_val",
     "seed",
     "shared_bins",
@@ -110,7 +113,10 @@
     "value_fmt",
     "x_log",
     "x_max",
-    "x_min"
+    "x_min",
+    "y_log",
+    "y_max",
+    "y_min"
   ],
   "raw_keys": {
     "datasets": {
@@ -386,6 +392,7 @@
     "params_to_plot",
     "pca_settings",
     "pseudodata_settings",
+    "rescale_bounds",
     "rge",
     "round_val",
     "seed",
@@ -402,6 +409,9 @@
     "whitening",
     "x_log",
     "x_max",
-    "x_min"
+    "x_min",
+    "y_log",
+    "y_max",
+    "y_min"
   ]
 }

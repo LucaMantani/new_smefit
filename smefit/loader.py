@@ -6,6 +6,9 @@ Loader module of smefit
 
 import json
 import logging
+import pathlib
+from collections.abc import Mapping
+from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
@@ -17,7 +20,11 @@ from smefit.utils import ensure_list
 log = logging.getLogger(__name__)
 
 
-def load_dataset(data_path, dataset_dict, keep=None):
+def load_dataset(
+    data_path: pathlib.Path,
+    dataset_dict: Mapping[str, Any],
+    keep: np.ndarray | None = None,
+) -> Dataset:
     """Load dataset from given path, restricted to the points where the
     boolean mask ``keep`` is true, if given."""
     dataset_name = dataset_dict["name"]
@@ -50,7 +57,10 @@ def load_dataset(data_path, dataset_dict, keep=None):
     # if 1D because it's a single datapoint, reshape accordingly
     syst_err = jnp.asarray(dataset["systematics"], dtype=float)
 
-    if syst_err.ndim == 1:
+    if syst_err.size == 0:
+        # no systematics at all: keep the data axis so per-point slicing works
+        syst_err = jnp.zeros((0, num_data))
+    elif syst_err.ndim == 1:
         # interpret as n_sys systematics for one datapoint
         syst_err = syst_err[:, None]  # (n_sys, 1)
 
@@ -84,6 +94,12 @@ def load_dataset(data_path, dataset_dict, keep=None):
     if len(sys_names) != len(sys_types):
         raise ValueError(f"{name}: sys_names and sys_type length mismatch")
 
+    if syst_err.shape != (len(sys_names), num_data):
+        raise ValueError(
+            f"{name}: systematics shape {syst_err.shape} does not match "
+            f"(len(sys_names), num_data) = ({len(sys_names)}, {num_data})"
+        )
+
     luminosity = dataset.get("luminosity", None)
     if luminosity is not None:
         if isinstance(luminosity, list):
@@ -112,7 +128,7 @@ def load_dataset(data_path, dataset_dict, keep=None):
     return dataset if keep is None else dataset.select(keep)
 
 
-def load_scales(theory_path, dataset_name):
+def load_scales(theory_path: pathlib.Path, dataset_name: str) -> np.ndarray:
     """The per-point energy scales (GeV) of a dataset, from its theory file.
 
     Read on their own, without building the predictions, so that the cut on
@@ -127,7 +143,11 @@ def load_scales(theory_path, dataset_name):
         return np.atleast_1d(np.asarray(json.load(file)["scales"], dtype=float))
 
 
-def load_theory(theory_path, dataset_dict, keep=None):
+def load_theory(
+    theory_path: pathlib.Path,
+    dataset_dict: Mapping[str, Any],
+    keep: np.ndarray | None = None,
+) -> Theory:
     """Load theory predictions from given path, restricted to the points where
     the boolean mask ``keep`` is true, if given."""
     dataset_name = dataset_dict["name"]

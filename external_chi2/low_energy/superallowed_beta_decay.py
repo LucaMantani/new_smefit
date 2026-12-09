@@ -14,7 +14,6 @@ Example runcard entry::
 """
 
 import importlib.resources  # must precede rgevolve imports — Python 3.14 workaround
-
 import logging
 
 import jax

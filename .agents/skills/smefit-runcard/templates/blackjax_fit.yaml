@@ -120,5 +120,5 @@ external_chi2:
 #   max_rhat should be < 1.01 and divergences should be 0.
 actions_:
 - run_blackjax_fit
-- run_individual_blackjax_fits
+# - run_individual_blackjax_fits
 - chi2_timing

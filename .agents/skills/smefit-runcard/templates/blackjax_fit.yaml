@@ -101,7 +101,7 @@ external_chi2:
 
 
 # If bayesian_update is specified, the fit will use as prior the posterior
-# from a previous fit done in smefit. Works with either algorithm.
+# from a previous fit. Works with either algorithm.
 # bayesian_update:
 #   name: my_previous_fit
 #   # optional: directory containing the fit, defaults to smefit_results/fits
@@ -112,12 +112,13 @@ external_chi2:
 #                                at zero. With no joint posterior, these fits
 #                                get only bounds, mass reach and histograms
 #                                in report_post_fit.yaml.
-# chi2_timing                    optional: times one evaluation of the likelihood
-#                                (the mean over n_eval: 1000 calls) and prints
-#                                it. Keep only it to time without fitting.
+# chi2_timing                    times one evaluation of the likelihood (the
+#                                mean over n_eval: 1000 calls) and prints it.
+#                                Delete the fit actions to time without
+#                                fitting, or this line to fit without timing.
 # After a nuts fit, check <output>/blackjax_logs/nuts_diagnostics.json:
 #   max_rhat should be < 1.01 and divergences should be 0.
 actions_:
 - run_blackjax_fit
-# - run_individual_blackjax_fits
-# - chi2_timing
+- run_individual_blackjax_fits
+- chi2_timing

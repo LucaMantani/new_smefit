@@ -14,7 +14,6 @@ Example runcard entry::
 """
 
 import importlib.resources  # must precede rgevolve imports — Python 3.14 workaround
-
 import logging
 
 import jax
@@ -59,6 +58,9 @@ _DELTA_R = jnp.array([v["delta_r"] for v in _NUCLEI.values()])
 _CONV = 1.519267e24
 _PREF = 4 * jnp.pi**3 * jnp.log(2.0) / (2 * (0.5109989e-3) ** 5)  # GeV^-1
 _GF = 1.16637859e-5  # GeV^-2
+# Vud contained in rgevolve's SMEFT->WET matching: d(VnueduLL_1111)/d(Clq3_1111)
+# = 2*Vud at mu = mZ. L is divided by it so that Vud enters CV only once.
+_VUD_RGEVOLVE = 0.974513
 
 # Default SMEFT scale used when the runcard has no rge block and no
 # starting_scale override.
@@ -87,7 +89,7 @@ def _chi2_smeft(
     mean = _EXP_MEAN * _CONV
     std = _EXP_STD * _CONV
     Q = _Q
-    Lf = -2.0 * jnp.sqrt(2.0) * _GF + L
+    Lf = -2.0 * jnp.sqrt(2.0) * _GF + L / _VUD_RGEVOLVE
     CV = -0.5 * Vud * Lf * jnp.sqrt(1.0 + DRV)
     Ft = _PREF / CV**2
     Ftt = Ft + mean * (

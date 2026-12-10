@@ -3,20 +3,26 @@
 import importlib.util
 import pathlib
 
+import jax
 import numpy as np
 import pytest
 
 from smefit.core import Coefficient, CoefficientGroup
+
+pytest.importorskip("rgevolve")  # optional: pip install rgevolve
+
+# Ft ~ 5e27 in the chi2 units: its square overflows float32.
+jax.config.update("jax_enable_x64", True)
 
 MODULE = (
     pathlib.Path(__file__).parents[1]
     / "external_chi2/low_energy/superallowed_beta_decay.py"
 )
 
-# d(shift)/dc in 1e-6 GeV^-2 per TeV^-2, the shift being the term next to
-# -2 sqrt(2) G_F. Tree level: 2 (c_ql^(3) - c_phiq^(3) - c_ll^(1221) + c_phil2^(3)).
-# The extra 1% is QED running from mZ to 2 GeV. With rgevolve's V_ud left in
-# (counted twice) it is +-1.9687, so the tolerance must stay well below 2.6%.
+# Expected d(shift)/dc for each coefficient, where the shift is the NP term
+# added to -2 sqrt(2) G_F in the beta-decay amplitude, with rgevolve's V_ud
+# divided out. Units: shift in GeV^-2, c in TeV^-2, so values are x 1e-6.
+# Tree-level matching gives +-2; running from mZ to 2 GeV adds ~1%.
 SHIFT_PER_COEFF = {
     "Oql13": 2.0202,
     "O3pl2": 2.0202,
@@ -26,7 +32,7 @@ SHIFT_PER_COEFF = {
 
 
 @pytest.mark.slow
-def test_left_shift_has_vud_factored_out():
+def test_jacobian_matches_tree_level_matching():
     spec = importlib.util.spec_from_file_location("superallowed_beta_decay", MODULE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -45,3 +51,23 @@ def test_left_shift_has_vud_factored_out():
     for name, expected in SHIFT_PER_COEFF.items():
         shift = float(chi2._dL[coefficients.names.index(name)]) / vud_rgevolve / 1e-6
         assert shift == pytest.approx(expected, rel=1e-3), name
+
+
+def test_chi2_smeft_shift_is_degenerate_with_vud():
+    """
+    Check that a V_ud-free shift eps * 2 sqrt(2) G_F acts as V_ud -> V_ud * (1 - eps).
+    With V_ud counted twice, the two chi2 differ by about 5%.
+    """
+    spec = importlib.util.spec_from_file_location("superallowed_beta_decay", MODULE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    vud = module._BD_PARAM_DEFAULTS["Vud"]
+    drv = module._BD_PARAM_DEFAULTS["DRV"]
+    eps = 1e-3
+    L = module._VUD_RGEVOLVE * eps * 2.0 * np.sqrt(2.0) * module._GF
+
+    with_shift = module._chi2_smeft(drv, 0.0, 0.0, 0.0, vud, L)
+    rescaled_vud = module._chi2_smeft(drv, 0.0, 0.0, 0.0, vud * (1.0 - eps), 0.0)
+
+    assert float(with_shift) == pytest.approx(float(rescaled_vud), rel=1e-6)

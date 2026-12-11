@@ -178,7 +178,7 @@ class TexTable(Table):
     def as_markdown(self) -> str:
         tex_path = pathlib.Path(self.path).with_suffix(".tex")
         controls = (
-            f'<div class="tex-table" data-tex="{_attribute(tex_path.read_text())}">'
+            f'<div class="tex-table" data-tex="{_attribute(tex_path.read_text(encoding="utf-8"))}">'
             f'<button type="button" onclick="{_attribute(_COPY_SCRIPT)}">'
             f"{_COPY_LABEL}</button>"
             "</div>"
@@ -191,7 +191,7 @@ def _save_table_and_tex(df: pd.DataFrame, path: pathlib.Path) -> TexTable:
     ``.tex`` suffix: :func:`dataframe_to_tex` of the same table. The report
     renders the returned :class:`TexTable`."""
     result = savetable(df, path)
-    pathlib.Path(path).with_suffix(".tex").write_text(dataframe_to_tex(df))
+    pathlib.Path(path).with_suffix(".tex").write_text(dataframe_to_tex(df), encoding="utf-8")
     return TexTable.fromdf(result, path=result.path)
 
 

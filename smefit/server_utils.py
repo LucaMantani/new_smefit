@@ -1059,13 +1059,16 @@ def sync_registry(server: str | None = None) -> dict:
 
     For fits, archives are downloaded to re-detect has_rge.
     For reports, only names are listed (no archive inspection needed).
-    Existing 'created_at' and 'uploaded_by' values are preserved where known.
+    Every entry starts from its old registry entry, so its metadata (comment,
+    project, ...) survives; only has_rge is re-derived. The project list is
+    kept. Resources no longer on the server are dropped.
     Returns the new registry dict.
     """
     client = _get_client(server, need_write=True)
     old_registry = _read_registry(client)
     now = datetime.datetime.now().isoformat(timespec="seconds")
     registry = _empty_registry()
+    registry["projects"] = old_registry["projects"]
 
     for fit_name in _list_resource_names(client, "fit"):
         try:
@@ -1088,11 +1091,12 @@ def sync_registry(server: str | None = None) -> dict:
                         )
             old = old_registry["fits"].get(fit_name, {})
             registry["fits"][fit_name] = {
-                "created_at": old.get("created_at", now),
+                "created_at": now,
+                "rge_path": None,
+                "runcard_path": None,
+                "uploaded_by": None,
+                **old,
                 "has_rge": has_rge,
-                "rge_path": old.get("rge_path"),
-                "runcard_path": old.get("runcard_path"),
-                "uploaded_by": old.get("uploaded_by"),
             }
         except Exception as exc:
             log.warning("Skipping fit '%s': %s", fit_name, exc)
@@ -1102,8 +1106,9 @@ def sync_registry(server: str | None = None) -> dict:
             log.info("Registering report %s ...", report_name)
             old = old_registry["reports"].get(report_name, {})
             registry["reports"][report_name] = {
-                "created_at": old.get("created_at", now),
-                "uploaded_by": old.get("uploaded_by"),
+                "created_at": now,
+                "uploaded_by": None,
+                **old,
             }
         except Exception as exc:
             log.warning("Skipping report '%s': %s", report_name, exc)

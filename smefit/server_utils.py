@@ -215,10 +215,30 @@ def _compress(
         tar.add(source, arcname=arcname or source.name, filter=_filter)
 
 
-def _extract(archive_path: pathlib.Path, dest: pathlib.Path) -> None:
+def _extract(
+    archive_path: pathlib.Path,
+    dest: pathlib.Path,
+    root_name: str | None = None,
+) -> None:
+    """Extract *archive_path* into *dest*.
+
+    An archive's top-level directory carries the name the resource was uploaded
+    under, which a server-side rename (``smefit_mv``) does not change. Passing
+    *root_name* extracts that directory under *root_name* instead, so the local
+    copy always matches the name the resource has on the server.
+    """
     log.info("Extracting to %s ...", dest)
+
+    def _filter(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        if root_name is not None:
+            parts = pathlib.PurePosixPath(member.name).parts
+            member = member.replace(
+                name=str(pathlib.PurePosixPath(root_name, *parts[1:])), deep=False
+            )
+        return tarfile.data_filter(member, path)
+
     with tarfile.open(archive_path, "r:gz") as tar:
-        tar.extractall(dest)
+        tar.extractall(dest, filter=_filter)
 
 
 def _ensure_remote_path(client: Any, path: str) -> None:
@@ -986,7 +1006,7 @@ class Downloader:
             archive = pathlib.Path(tmpdir) / f"{resource_name}.tar.gz"
             log.info("Downloading %s ...", remote)
             self._client.download_sync(remote_path=remote, local_path=str(archive))
-            _extract(archive, local_path)
+            _extract(archive, local_path, root_name=resource_name)
 
         if resource_type == "fit":
             self._inject_fit_files(resource_name, local_path)

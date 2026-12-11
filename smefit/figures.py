@@ -1545,8 +1545,9 @@ def _posterior_contours(
     # the levels are in the legend; the title says which kind they are
     title = r"$\mathrm{2D\ marginalised\ posterior}$"
     if single_panel:
-        # ``ax`` is the one panel: an ordinary plot's legend and title
-        ax.legend(
+        # ``ax`` is the one panel: an ordinary plot's legend and title; the
+        # legend shares it with the best-fit crosses, so it goes above them
+        legend = ax.legend(
             legend_handles,
             legend_labels,
             loc="best",
@@ -1554,6 +1555,7 @@ def _posterior_contours(
             handlelength=2.5,
             framealpha=0.9,
         )
+        legend.set_zorder(11)
         fig.suptitle(title, fontsize=title_size)
     else:
         legend_ax = fig.add_subplot(grid[0, 1:])

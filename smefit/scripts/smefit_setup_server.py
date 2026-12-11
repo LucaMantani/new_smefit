@@ -4,7 +4,7 @@ Configure SMEFiT server credentials.
     smefit_setup_server [CREDENTIALS_YAML] [--name NAME] [--force]
 
 If CREDENTIALS_YAML is provided, its contents are validated and written to
-<new_smefit>/.config/server.yaml. This is the recommended workflow for team members:
+~/.config/smefit/server.yaml. This is the recommended workflow for team members:
 share a credentials template privately, then each member runs:
 
     smefit_setup_server my_credentials.yaml --name Alice

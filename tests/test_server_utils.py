@@ -179,26 +179,9 @@ def write_config(
 def config_path(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> pathlib.Path:
-    """The credentials file, redirected to a temporary folder.
-
-    The legacy location is redirected too, to a file that does not exist, so a
-    test never reads the credentials of whoever runs the suite.
-    """
     path = tmp_path / "server.yaml"
     monkeypatch.setattr(server_utils, "CONFIG_PATH", path)
-    monkeypatch.setattr(
-        server_utils, "LEGACY_CONFIG_PATH", tmp_path / "legacy" / "server.yaml"
-    )
-    monkeypatch.setattr(server_utils, "_legacy_config_warned", False)
     monkeypatch.setattr(server_utils.getpass, "getuser", lambda: OS_LOGIN)
-    return path
-
-
-@pytest.fixture
-def legacy_config_path(config_path: pathlib.Path) -> pathlib.Path:
-    """The pre-move credentials file, in a folder that exists."""
-    path = server_utils.LEGACY_CONFIG_PATH
-    path.parent.mkdir()
     return path
 
 
@@ -278,45 +261,6 @@ class TestConfig:
         write_config(config_path, private=PRIVATE_PROFILE)
         assert server_utils._load_config() == {"private": PRIVATE_PROFILE}
 
-    def test_config_lives_next_to_paths_yaml(self) -> None:
-        repo_config = pathlib.Path(server_utils.__file__).parents[1] / ".config"
-        assert server_utils.CONFIG_PATH == repo_config / "server.yaml"
-        assert server_utils.CONFIG_PATH.parent == paths.USER_PATHS_CONFIG.parent
-
-    def test_legacy_config_is_read_with_a_warning(
-        self,
-        config_path: pathlib.Path,
-        legacy_config_path: pathlib.Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        write_config(legacy_config_path, private=PRIVATE_PROFILE)
-        with caplog.at_level(logging.WARNING, logger=server_utils.__name__):
-            assert server_utils._load_config() == {"private": PRIVATE_PROFILE}
-        (record,) = caplog.records
-        assert str(legacy_config_path) in record.getMessage()
-        assert str(config_path) in record.getMessage()
-
-    def test_legacy_config_warns_once(
-        self, legacy_config_path: pathlib.Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        write_config(legacy_config_path, private=PRIVATE_PROFILE)
-        with caplog.at_level(logging.WARNING, logger=server_utils.__name__):
-            server_utils._load_config()
-            server_utils._load_config()
-        assert len(caplog.records) == 1
-
-    def test_repo_config_wins_over_legacy(
-        self,
-        config_path: pathlib.Path,
-        legacy_config_path: pathlib.Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        write_config(config_path, private=PRIVATE_PROFILE)
-        write_config(legacy_config_path, public=PUBLIC_PROFILE)
-        with caplog.at_level(logging.WARNING, logger=server_utils.__name__):
-            assert server_utils._load_config() == {"private": PRIVATE_PROFILE}
-        assert not caplog.records
-
     @pytest.mark.parametrize(
         ("config", "need_write", "expected"),
         [
@@ -388,12 +332,11 @@ class TestSetupScripts:
         monkeypatch.setattr("sys.argv", [*argv, *extra])
         importlib.import_module(module).main()
 
-    def test_writes_the_repo_config(
+    def test_writes_the_config(
         self,
         module: str,
         argv: list[str],
         config_path: pathlib.Path,
-        legacy_config_path: pathlib.Path,
         source: pathlib.Path,
         answers: list[str],
         monkeypatch: pytest.MonkeyPatch,
@@ -404,7 +347,6 @@ class TestSetupScripts:
             "private": PRIVATE_PROFILE,
         }
         assert config_path.stat().st_mode & 0o777 == 0o600
-        assert not legacy_config_path.exists()
 
     def test_refuses_to_overwrite_without_force(
         self,

@@ -50,12 +50,7 @@ leaves it out; the setup takes it from `--name`, or asks for it. Without a name
 your OS login is recorded. A `name` under a profile, the older format, is still
 read when there is no top-level one (the private profile first).
 
-Credentials are saved to `.config/server.yaml` in the repository root (mode 600),
-next to `paths.yaml`. The folder is machine-specific and listed in `.gitignore`,
-so the file is never committed; each clone of the repository needs its own setup.
-
-Credentials used to live in `~/.config/smefit/server.yaml`. A file left there is
-still read, with a warning: move it to `.config/server.yaml` to silence it.
+Credentials are saved to `~/.config/smefit/server.yaml` (mode 600).
 
 ---
 

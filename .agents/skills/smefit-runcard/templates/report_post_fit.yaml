@@ -317,21 +317,20 @@ template_text: |
     #### PCA Spectrum plot
 
     The eigenvalue of each PC, normalized to the maximum, as bars, on a log scale.
-    Blue (red) bars are constrained (flat) directions and red ones are flat.
-    The dashed line is `threshold`.
+    Blue (red) bars are constrained (flat) directions. The dashed line is `threshold`.
 
     {@plot_pca_spectrum@}
 
     #### PCA components table
 
     The decomposition of each PC (cols) into the original coefficients (rows).
-    Each number is the weight of the coefficient in the PC (in [-1,1]). Keeps very small weights.
+    Each number is the weight of the coefficient in the PC (in [-1,1]). Keeps small weights.
 
     {@pca_components@}
 
     #### PCA Components Heatmap
 
-    The same weights, rounded and in colour. Strong (pale) colours are large (small) weights.
+    Same weights, rounded and in colour. Strong (pale) colours are large (small) weights.
     Red (blue) is positive (negative). Only the relative signs within a column matter.
 
     {@plot_pca_components_heatmap@}
@@ -396,7 +395,7 @@ template_text: |
 #   The command needs a list of datasets: fitcontext takes it from the fit named
 #   in the `fit` key at the top. The table is written to <output>/dataset_table.tex.
 #   With several fits under `fits`, name one in `fit` and use fitcontext.
-#   With a single fit under `fits`, the `fit` key is not needed.
+#   With a single fit, use fits::fitcontext instead; then the `fit` key is not needed.
 actions_:
   - report(main=True)
   - fitcontext write_dataset_table

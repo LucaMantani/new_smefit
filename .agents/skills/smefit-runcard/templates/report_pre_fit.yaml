@@ -8,12 +8,11 @@
 # chosen for the analysis at hand — do not carry them over verbatim.
 # Report on a setup, before (or instead of) fitting it: which data constrain
 # which coefficients (Fisher and global information), the principal component
-# analysis (PCA), and chi2 scans. Nothing is sampled.
+# analysis (PCA), and chi2 scans.
 #
 # These are all evaluated at one point, the gd_best_fit point. With
 # `sm_solution: true` (in gradient_descent_settings below) that point is the
-# coefficients' baseline values and no minimisation runs: the usual way to ask
-# "what would this data constrain?" before running anything.
+# coefficients' baseline values and no minimisation runs.
 #
 # To report on fits already run, use report_post_fit.yaml instead.
 

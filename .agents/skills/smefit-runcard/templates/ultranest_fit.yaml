@@ -117,10 +117,10 @@ external_chi2:
 #   shift: baseline  # baseline or gradient_descent
 
 # run_ultranest_fit   the fit.
-# chi2_timing         times one evaluation of the likelihood (the mean over
-#                     n_eval: 1000 calls) and prints it, to see how long a
-#                     sampler would take. Delete run_ultranest_fit to time
-#                     without fitting, or this line to fit without timing.
+# chi2_timing         optional: times one evaluation of the likelihood (the
+#                     mean over n_eval: 1000 calls) and prints it, to see how
+#                     long a sampler would take. Uncomment it to time the fit;
+#                     keep only it to time without fitting.
 actions_:
 - run_ultranest_fit
-- chi2_timing
+# - chi2_timing

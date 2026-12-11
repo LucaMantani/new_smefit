@@ -111,9 +111,9 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Overlay the pairwise 2D posterior contours of several fits.
 - `plot_posterior_correlations(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, cmap: str = 'RdBu_r', value_fmt: str = '{:.2f}', colorbar: bool = True) -> matplotlib.figure.Figure`
   - Plot the posterior correlations of one fit's free coefficients.
-- `plot_posterior_histograms(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, n_bins: int = 30, n_cols: int = 4) -> matplotlib.figure.Figure`
+- `plot_posterior_histograms(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, n_bins: int = 30, n_cols: int = 4, show_best_fit: bool = False) -> matplotlib.figure.Figure`
   - Plot the marginal posterior of every coefficient of one fit.
-- `plot_posterior_histograms_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, n_bins: int = 30, shared_bins: bool = False, n_cols: int = 4) -> matplotlib.figure.Figure`
+- `plot_posterior_histograms_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, n_bins: int = 30, shared_bins: bool = False, n_cols: int = 4, show_best_fit: bool = False) -> matplotlib.figure.Figure`
   - Overlay the marginal posteriors of several fits, one panel per coefficient.
 
 ### `smefit.utils_actions`

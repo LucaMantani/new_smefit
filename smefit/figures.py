@@ -439,12 +439,15 @@ def _posterior_histograms(
     n_bins: int,
     shared_bins: bool,
     n_cols: int,
+    show_best_fit: bool,
 ) -> Figure:
     """The shared core of :func:`plot_posterior_histograms` and
     :func:`plot_posterior_histograms_comparison`.
 
     One panel per coefficient, on a grid ``n_cols`` wide, every fit drawn in
-    its own colour on every panel it has samples for.
+    its own colour on every panel it has samples for. With ``show_best_fit``
+    its stored best-fit value is marked on those same panels, a dashed line in
+    the fit's colour.
     """
     set_plot_style()
 
@@ -489,6 +492,11 @@ def _posterior_histograms(
         ax.set_visible(False)
 
     colors = [f"C{i}" for i in range(len(fits))]
+    # the value each fit marks, read as its samples are: for a one-at-a-time
+    # fit, each coefficient's own best fit; empty when none is to be marked
+    best_fits = [
+        dict(fit.fit_results.best_fit_point) if show_best_fit else {} for fit in fits
+    ]
     for ax, name in zip(axes, selected):
         drawn = [
             (samples[name], color)
@@ -516,6 +524,12 @@ def _posterior_histograms(
                 linewidth=1.5,
             )
 
+        # after the histograms, so the lines sit above every fit's bars; dashed,
+        # to stay apart from the solid line of a point mass
+        for samples, best, color in zip(per_fit, best_fits, colors):
+            if name in samples and name in best:
+                ax.axvline(float(best[name]), color=color, ls="dashed", lw=1.5)
+
         ax.set_xlabel(latex_label(name))
         # few ticks: at the report font size, more run into the next panel's
         ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
@@ -523,10 +537,18 @@ def _posterior_histograms(
         ax.set_yticks([])
         ax.set_ylim(bottom=0)
 
-    handles = [
+    handles: list[Any] = [
         Patch(facecolor=color, edgecolor=color, alpha=0.5, label=fit.plot_label)
         for color, fit in zip(colors, fits)
     ]
+    if show_best_fit:
+        # in grey, as on the contours: the line means the same for every fit,
+        # and each one is drawn in its fit's colour
+        handles.append(
+            Line2D(
+                [], [], color="grey", ls="dashed", lw=1.5, label=r"$\mathrm{Best\ fit}$"
+            )
+        )
     fig.legend(
         handles=handles,
         loc="outside upper center",
@@ -543,6 +565,7 @@ def plot_posterior_histograms(
     params_to_plot: Sequence | str | None = None,
     n_bins: int = 30,
     n_cols: int = 4,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Plot the marginal posterior of every coefficient of one fit.
 
@@ -569,6 +592,13 @@ def plot_posterior_histograms(
         Number of histogram bins.
     n_cols : int, optional
         Panels per row.
+    show_best_fit : bool, optional
+        Mark the fit's best-fit value with a dashed line in its colour, off by
+        default. It is the point the fit stored: the minimum of the chi2 for
+        an analytic or Hessian fit, the best sample for a sampler, and for a
+        fit run one coefficient at a time the best fit of each coefficient's
+        own fit. It maximises the likelihood, not the 1D marginal drawn, so it
+        need not sit at the peak of the histogram.
 
     Raises
     ------
@@ -577,7 +607,7 @@ def plot_posterior_histograms(
         has.
     """
     return _posterior_histograms(
-        [fit], latex_label, params_to_plot, n_bins, False, n_cols
+        [fit], latex_label, params_to_plot, n_bins, False, n_cols, show_best_fit
     )
 
 
@@ -589,13 +619,15 @@ def plot_posterior_histograms_comparison(
     n_bins: int = 30,
     shared_bins: bool = False,
     n_cols: int = 4,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Overlay the marginal posteriors of several fits, one panel per coefficient.
 
     One figure for the whole ``fits`` list, every fit in its own colour and
     legend-labelled with the ``label`` of its ``fits`` entry (its name
     otherwise). The panels are the union of the fits' coefficients, in order of
-    first appearance; one a fit did not sample just has no histogram from it.
+    first appearance; one a fit did not sample just has no histogram from it,
+    nor best-fit line.
     The histograms are normalised, so fits with different numbers of samples
     compare directly, and a one-at-a-time fit overlays a joint one.
 
@@ -618,7 +650,13 @@ def plot_posterior_histograms_comparison(
         :func:`plot_posterior_histograms` raises.
     """
     return _posterior_histograms(
-        fits, latex_label, params_to_plot, n_bins, shared_bins, n_cols
+        fits,
+        latex_label,
+        params_to_plot,
+        n_bins,
+        shared_bins,
+        n_cols,
+        show_best_fit,
     )
 
 

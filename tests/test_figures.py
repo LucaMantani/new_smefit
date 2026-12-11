@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import scipy.stats
+from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection, PathCollection
 from matplotlib.contour import ContourSet
 from matplotlib.patches import Ellipse, Rectangle
@@ -827,6 +828,146 @@ def test_plot_posterior_histograms_comparison_overlays_an_individual_fit_on_a_jo
     assert len(panel_a.patches) == 2 * len(panel_b.patches)
     (legend,) = fig.legends
     assert [t.get_text() for t in legend.get_texts()] == ["joint", "individual"]
+
+
+def _dashed_lines(ax: Axes) -> list[tuple[float, str]]:
+    """The best-fit lines of a histogram panel, as ``(x, colour)``."""
+    return [
+        (line.get_xdata()[0], matplotlib.colors.to_hex(line.get_color()))
+        for line in ax.get_lines()
+        if line.get_linestyle() == "--"
+    ]
+
+
+def test_plot_posterior_histograms_draws_no_best_fit_by_default() -> None:
+    fig = plot_posterior_histograms(
+        _fit(
+            samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+            best_fit={"OpA": 0.1, "OpZZ": -0.2},
+        ),
+        latex_label=_plain,
+    )
+
+    assert all(not ax.get_lines() for ax in _visible(fig))
+    (legend,) = fig.legends
+    assert [t.get_text() for t in legend.get_texts()] == ["my_fit"]
+
+
+def test_plot_posterior_histograms_marks_each_fit_best_fit_in_its_colour() -> None:
+    """One dashed line per fit per panel, at the stored value, in the fit's
+    colour; the legend gains one grey entry."""
+    first = _fit(
+        samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+        best_fit={"OpA": 0.1, "OpZZ": -0.2},
+        fit_name="a",
+    )
+    second = _fit(
+        samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+        best_fit={"OpA": 0.3, "OpZZ": 0.4},
+        fit_name="b",
+    )
+    fig = plot_posterior_histograms_comparison(
+        [first, second], latex_label=_plain, show_best_fit=True
+    )
+
+    panel_a, panel_zz = _visible(fig)
+    assert _dashed_lines(panel_a) == [
+        (pytest.approx(0.1), matplotlib.colors.to_hex("C0")),
+        (pytest.approx(0.3), matplotlib.colors.to_hex("C1")),
+    ]
+    assert _dashed_lines(panel_zz) == [
+        (pytest.approx(-0.2), matplotlib.colors.to_hex("C0")),
+        (pytest.approx(0.4), matplotlib.colors.to_hex("C1")),
+    ]
+    (legend,) = fig.legends
+    assert [t.get_text() for t in legend.get_texts()] == [
+        "a",
+        "b",
+        r"$\mathrm{Best\ fit}$",
+    ]
+    assert legend.legend_handles[-1].get_linestyle() == "--"
+    assert matplotlib.colors.to_hex(
+        legend.legend_handles[-1].get_color()
+    ) == matplotlib.colors.to_hex("grey")
+
+
+def test_plot_posterior_histograms_marks_a_constrained_coefficient_best_fit() -> None:
+    """best_fit_point carries the expr coefficients too, so their panel gets
+    its line with the free ones."""
+    fit = _fit(
+        free=["OpA"],
+        samples={"OpA": _GAUSS, "OpSq": _GAUSS**2},
+        best_fit={"OpA": 0.5, "OpSq": 0.25},
+    )
+    fit.fit_runcard["coefficients"] = {
+        "OpA": {"free": True},
+        "OpSq": {"free": False, "vars": ["OpA"], "expr": "OpA**2"},
+    }
+    fig = plot_posterior_histograms(fit, latex_label=_plain, show_best_fit=True)
+
+    _, panel_sq = _visible(fig)
+    assert _dashed_lines(panel_sq) == [
+        (pytest.approx(0.25), matplotlib.colors.to_hex("C0"))
+    ]
+
+
+def test_plot_posterior_histograms_comparison_leaves_a_fit_best_fit_off_panels_it_lacks() -> (
+    None
+):
+    """A fit draws no line on the panel of a coefficient it did not sample,
+    even one its best_fit_point happens to hold."""
+    first = _fit(
+        free=["OpA"],
+        samples={"OpA": _GAUSS},
+        best_fit={"OpA": 0.1, "OpB": 9.0},
+        fit_name="a",
+    )
+    second = _fit(
+        free=["OpA", "OpB"],
+        samples={"OpA": _GAUSS, "OpB": _GAUSS},
+        best_fit={"OpA": 0.3, "OpB": 0.4},
+        fit_name="b",
+    )
+    fig = plot_posterior_histograms_comparison(
+        [first, second], latex_label=_plain, show_best_fit=True
+    )
+
+    _, panel_b = _visible(fig)
+    assert _dashed_lines(panel_b) == [
+        (pytest.approx(0.4), matplotlib.colors.to_hex("C1"))
+    ]
+
+
+def test_plot_posterior_histograms_marks_an_individual_fit_best_fit_per_coefficient() -> (
+    None
+):
+    """Each panel takes the best fit of its coefficient's own fit, not the
+    fixed value another individual fit stored for it."""
+    fit = Fit(
+        fit_results=FitResultGroup(
+            [
+                FitResult(
+                    free_parameters=[name],
+                    best_fit_point={"OpA": 0.0, "OpB": 0.0, name: value},
+                    max_loglikelihood=-1.0,
+                    num_data=10,
+                    samples={name: jnp.array(_GAUSS)},
+                )
+                for name, value in [("OpA", 0.1), ("OpB", 0.2)]
+            ]
+        ),
+        fit_name="my_individual_fit",
+        fit_runcard={"actions_": ["run_individual_analytic_fits"]},
+    )
+    fig = plot_posterior_histograms(fit, latex_label=_plain, show_best_fit=True)
+
+    panel_a, panel_b = _visible(fig)
+    assert _dashed_lines(panel_a) == [
+        (pytest.approx(0.1), matplotlib.colors.to_hex("C0"))
+    ]
+    assert _dashed_lines(panel_b) == [
+        (pytest.approx(0.2), matplotlib.colors.to_hex("C0"))
+    ]
 
 
 def test_plot_posterior_histograms_graph_resolves(tmp_path):

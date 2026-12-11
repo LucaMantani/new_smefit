@@ -2,6 +2,9 @@
 smefit.core.py
 
 Core module of smefit, containing the main data classes for the framework.
+
+Per-dataset objects hold NumPy arrays to avoid JAX recompilation due to
+varying shapes. The groups convert to ``jnp`` only once.
 """
 
 import copy
@@ -10,9 +13,9 @@ from functools import cached_property
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import jax.numpy as jnp
-import jax.scipy.linalg as la
 import numpy as np
 import pandas as pd
+import scipy.linalg as la
 
 from smefit.data_utils import covmat_from_systematics
 from smefit.whitening import WhitenTransform
@@ -42,36 +45,44 @@ class Dataset:
         Name of the dataset.
     num_data : int
         Number of data points in the dataset.
-    central_values : jnp.ndarray 1D array
+    central_values : np.ndarray 1D array
         Central values of the data points.
-    stat_err : jnp.ndarray 1D array
+    stat_err : np.ndarray 1D array
         Statistical uncertainties of the data points.
-    syst_err : jnp.ndarray 2D array
+    syst_err : np.ndarray 2D array
         Systematic uncertainties of the data points, shape (n_sys, num_data).
     sys_names : List[str]
         Names of the systematic uncertainties.
     sys_types : List[str]
         Types of the systematic uncertainties.
-    luminosity : jnp.ndarray 1D array
+    luminosity : np.ndarray 1D array
         Luminosity values associated with the data points.
     """
 
     name: str
     num_data: int
-    central_values: jnp.ndarray
-    stat_err: jnp.ndarray
-    syst_err: jnp.ndarray
+    central_values: np.ndarray
+    stat_err: np.ndarray
+    syst_err: np.ndarray
     sys_names: List[str]
     sys_types: List[str]
-    luminosity: jnp.ndarray
+    luminosity: np.ndarray
+
+    def __post_init__(self) -> None:
+        self.central_values = np.asarray(self.central_values, dtype=float)
+        self.stat_err = np.asarray(self.stat_err, dtype=float)
+        self.syst_err = np.asarray(self.syst_err, dtype=float)
+        self.luminosity = np.asarray(self.luminosity, dtype=float)
 
     # compute syst_err as percentage of central values
     @cached_property
-    def syst_err_mult(self) -> jnp.ndarray:
+    def syst_err_mult(self) -> np.ndarray:
         """Systematic uncertainties as percentage of central values."""
-        return self.syst_err / self.central_values[None, :]
+        # a zero central value gives inf/nan silently, as it did under JAX
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self.syst_err / self.central_values[None, :]
 
-    def select(self, keep: np.ndarray | jnp.ndarray | list[bool]) -> "Dataset":
+    def select(self, keep: np.ndarray | list[bool]) -> "Dataset":
         """The dataset restricted to the points where ``keep`` is true.
 
         ``keep`` is a boolean mask over the data points. Every systematic is
@@ -99,13 +110,13 @@ class Theory:
         Name of the dataset.
     order : str
         Perturbative order of the EFT theory prediction (e.g., 'LO', 'NLO', 'NNLO').
-    sm_pred: jnp.ndarray
+    sm_pred: np.ndarray
         Standard Model theory predictions for the dataset.
     eft_pred: dict
         EFT contributions to the theory predictions for the dataset.
-    sm_covmat: jnp.ndarray
+    sm_covmat: np.ndarray
         Theory covariance matrix of the SM for the dataset.
-    scales: jnp.ndarray
+    scales: np.ndarray
         Energy scales associated with the EFT predictions.
         This corresponds to the scale at which the Wilson coefficients are defined,
         i.e. the scale at which one has to run the rge to use the predictions.
@@ -115,29 +126,26 @@ class Theory:
 
     name: str
     order: str
-    sm_pred: jnp.ndarray
+    sm_pred: np.ndarray
     eft_pred: Mapping[str, Any]
-    sm_covmat: jnp.ndarray
-    scales: jnp.ndarray
+    sm_covmat: np.ndarray
+    scales: np.ndarray
     operators: List[str]
 
     def __post_init__(self) -> None:
+        self.sm_pred = np.asarray(self.sm_pred, dtype=float)
+        self.sm_covmat = np.asarray(self.sm_covmat, dtype=float)
+        self.scales = np.asarray(self.scales, dtype=float)
         # ensure operators are sorted
         self.operators.sort()
         # build linear eft prediction matrix of shape (ndata, n_ops),
         # corresponding to self.operators order. An operator might be missing
         # if linear contribution is zero, but be present in the list if
         # it has a non-zero quadratic contribution.
-        self.eft_lin_pred = jnp.vstack(
-            [
-                (
-                    jnp.asarray(self.eft_pred[op])
-                    if op in self.eft_pred
-                    else jnp.zeros(self.sm_pred.shape[0])
-                )
-                for op in self.operators
-            ]
-        ).T
+        self.eft_lin_pred = np.zeros((self.sm_pred.shape[0], len(self.operators)))
+        for i, op in enumerate(self.operators):
+            if op in self.eft_pred:
+                self.eft_lin_pred[:, i] = self.eft_pred[op]
         # build quadratic eft prediction tensors of shape (ndata, n_ops, n_ops)
         self.n_ops = len(self.operators)
         self.n_data = self.sm_pred.shape[0]
@@ -159,11 +167,11 @@ class Theory:
                 if pair in quad_lookup:
                     eft_quad_pred[:, i, j] = quad_lookup[pair]
 
-        self.eft_quad_pred = jnp.asarray(eft_quad_pred)
+        self.eft_quad_pred = eft_quad_pred
         # Define operator index mapping
         self.op_index = {op: i for i, op in enumerate(self.operators)}
 
-    def select(self, keep: np.ndarray | jnp.ndarray | list[bool]) -> "Theory":
+    def select(self, keep: np.ndarray | list[bool]) -> "Theory":
         """The predictions restricted to the points where ``keep`` is true.
 
         ``keep`` is a boolean mask over the data points; it cuts the SM and EFT
@@ -271,11 +279,15 @@ class DataGroup:
         # order datasets by name for consistency
         self.datasets.sort(key=lambda ds: ds.name)
         # concatenate central values
-        self.cv = jnp.concatenate([ds.central_values for ds in self.datasets], axis=0)
+        self.cv = jnp.asarray(
+            np.concatenate([ds.central_values for ds in self.datasets], axis=0)
+        )
         # total number of data points
         self.num_data = sum(ds.num_data for ds in datasets)
         # concatenate luminosities
-        self.lumi = jnp.concatenate([ds.luminosity for ds in self.datasets], axis=0)
+        self.lumi = jnp.asarray(
+            np.concatenate([ds.luminosity for ds in self.datasets], axis=0)
+        )
         # list of dataset names
         self.names = [ds.name for ds in datasets]
         # list of number of data points per dataset
@@ -320,12 +332,12 @@ class DataGroup:
         """
         stat_errors = [ds.stat_err for ds in self.datasets]
 
-        # Convert syst_err jnp arrays to pd.DataFrames with sys_names as columns
+        # Convert syst_err arrays to pd.DataFrames with sys_names as columns
         # ds.syst_err has shape (n_sys, n_data), we need to transpose it
         sys_errors = [
             pd.DataFrame(ds.syst_err.T, columns=ds.sys_names) for ds in self.datasets
         ]
-        return jnp.array(covmat_from_systematics(stat_errors, sys_errors))
+        return jnp.asarray(covmat_from_systematics(stat_errors, sys_errors))
 
     def t0_covmat(self, theory_predictions: jnp.ndarray) -> jnp.ndarray:
         """Build t0 covariance matrix using theory predictions.
@@ -341,6 +353,7 @@ class DataGroup:
         covmat : jnp.ndarray
             Full t0 covariance matrix of shape (num_data, num_data)
         """
+        theory_predictions = np.asarray(theory_predictions)
         stat_errors = [ds.stat_err for ds in self.datasets]
         sys_errors = []
 
@@ -352,17 +365,15 @@ class DataGroup:
             offset += n
 
             sys_types = [t.upper() for t in ds.sys_types]
-            is_add = jnp.array([t == "ADD" for t in sys_types])  # shape (n_sys,)
+            is_add = np.array([t == "ADD" for t in sys_types], dtype=bool)  # (n_sys,)
 
             mult_abs = ds.syst_err_mult * t_ds[None, :]  # shape (n_sys, n)
 
-            syst_errs = jnp.where(is_add[:, None], ds.syst_err, mult_abs)
+            syst_errs = np.where(is_add[:, None], ds.syst_err, mult_abs)
 
-            sys_errors.append(
-                pd.DataFrame(jnp.asarray(syst_errs).T, columns=ds.sys_names)
-            )
+            sys_errors.append(pd.DataFrame(syst_errs.T, columns=ds.sys_names))
 
-        return jnp.array(covmat_from_systematics(stat_errors, sys_errors))
+        return jnp.asarray(covmat_from_systematics(stat_errors, sys_errors))
 
 
 class TheoryGroup:
@@ -375,9 +386,13 @@ class TheoryGroup:
         # list of dataset names
         self.names = [th.name for th in self.theories]
         # concatenate sm predictions
-        self.sm_pred = jnp.concatenate([th.sm_pred for th in self.theories], axis=0)
+        self.sm_pred = jnp.asarray(
+            np.concatenate([th.sm_pred for th in self.theories], axis=0)
+        )
         # Construct block diagonal theory covariance matrix
-        self.sm_covmat = la.block_diag(*[th.sm_covmat for th in self.theories])
+        self.sm_covmat = jnp.asarray(
+            la.block_diag(*[th.sm_covmat for th in self.theories])
+        )
         # get list of all unique operators across theories
         all_operators = set()
         for th in self.theories:
@@ -389,7 +404,9 @@ class TheoryGroup:
 
         self.eft_lin_pred = self._build_eft_lin_pred()
         self.eft_quad_pred = self._build_eft_quad_pred()
-        self.scales = jnp.concatenate([th.scales for th in self.theories], axis=0)
+        self.scales = jnp.asarray(
+            np.concatenate([th.scales for th in self.theories], axis=0)
+        )
 
     def _operator_mapping(self, th: Theory) -> tuple[list[int], list[int]]:
         """Return (global_indices, local_indices) mapping theory operators to group operators."""
@@ -405,9 +422,9 @@ class TheoryGroup:
         for th in self.theories:
             n = th.n_data
             global_idx, local_idx = self._operator_mapping(th)
-            eft_lin_pred[offset : offset + n][:, global_idx] = np.asarray(
-                th.eft_lin_pred[:, local_idx]
-            )
+            eft_lin_pred[offset : offset + n][:, global_idx] = th.eft_lin_pred[
+                :, local_idx
+            ]
             offset += n
         return jnp.asarray(eft_lin_pred)
 
@@ -423,7 +440,7 @@ class TheoryGroup:
             global_idx, local_idx = self._operator_mapping(th)
             rows = np.arange(n)
             eft_quad_pred[offset : offset + n][np.ix_(rows, global_idx, global_idx)] = (
-                np.asarray(th.eft_quad_pred)[np.ix_(rows, local_idx, local_idx)]
+                th.eft_quad_pred[np.ix_(rows, local_idx, local_idx)]
             )
             offset += n
         return jnp.asarray(eft_quad_pred)

@@ -10,7 +10,6 @@ import pathlib
 from collections.abc import Mapping
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 import yaml
 
@@ -51,29 +50,29 @@ def load_dataset(
     name = dataset["dataset_name"]
     num_data = int(dataset["num_data"])
 
-    central_values = jnp.atleast_1d(jnp.asarray(dataset["data_central"], dtype=float))
-    stat_err = jnp.atleast_1d(jnp.asarray(dataset["statistical_error"], dtype=float))
+    central_values = np.atleast_1d(np.asarray(dataset["data_central"], dtype=float))
+    stat_err = np.atleast_1d(np.asarray(dataset["statistical_error"], dtype=float))
     # Load systematics, ensure it's 2D array with shape (n_sys, num_data)
     # if 1D because it's a single datapoint, reshape accordingly
-    syst_err = jnp.asarray(dataset["systematics"], dtype=float)
+    syst_err = np.asarray(dataset["systematics"], dtype=float)
 
     if syst_err.size == 0:
         # no systematics at all: keep the data axis so per-point slicing works
-        syst_err = jnp.zeros((0, num_data))
+        syst_err = np.zeros((0, num_data))
     elif syst_err.ndim == 1:
         # interpret as n_sys systematics for one datapoint
         syst_err = syst_err[:, None]  # (n_sys, 1)
 
     if stat_unc_type == "zero":
         # explicitly opt out of the statistical uncertainty for this dataset
-        stat_err = jnp.zeros_like(stat_err)
+        stat_err = np.zeros_like(stat_err)
         log.warning(
             "Statistical uncertainty explicitly set to zero for dataset %s",
             dataset_name,
         )
     if syst_unc_type == "zero":
         # explicitly opt out of the systematic uncertainties for this dataset
-        syst_err = jnp.zeros_like(syst_err)
+        syst_err = np.zeros_like(syst_err)
         log.warning(
             "Systematic uncertainties explicitly set to zero for dataset %s",
             dataset_name,
@@ -107,13 +106,13 @@ def load_dataset(
                 raise ValueError(
                     f"{name}: Luminosity length {len(luminosity)} does not match num_data {num_data}"
                 )
-            luminosity = jnp.asarray(luminosity, dtype=float)
+            luminosity = np.asarray(luminosity, dtype=float)
         elif isinstance(luminosity, (int, float)):
-            luminosity = jnp.full(num_data, float(luminosity))
+            luminosity = np.full(num_data, float(luminosity))
         else:
             raise ValueError(f"{name}: Invalid luminosity format")
     else:
-        luminosity = jnp.full(num_data, jnp.nan)
+        luminosity = np.full(num_data, np.nan)
 
     dataset = Dataset(
         name=name,
@@ -181,18 +180,18 @@ def load_theory(
             f"{', '.join(available_orders)}."
         )
 
-    sm_pred = jnp.array(theory_data["best_sm"])
+    sm_pred = np.array(theory_data["best_sm"])
     if th_cov_type == "zero":
         # explicitly opt out of a theory covmat for this dataset
-        sm_covmat = jnp.zeros((sm_pred.size, sm_pred.size))
+        sm_covmat = np.zeros((sm_pred.size, sm_pred.size))
     else:
         # check if the requested theory covariance type exists in the data
         if f"theory_cov_{th_cov_type}" not in theory_data:
             raise ValueError(
                 f"Theory covariance type {th_cov_type} not found for dataset {dataset_name}"
             )
-        sm_covmat = jnp.array(theory_data[f"theory_cov_{th_cov_type}"])
-    scales = jnp.array(theory_data["scales"])
+        sm_covmat = np.array(theory_data[f"theory_cov_{th_cov_type}"])
+    scales = np.array(theory_data["scales"])
     eft_pred = theory_data[order]
 
     linear_keys = {key for key in eft_pred.keys() if key != "SM" and "*" not in key}

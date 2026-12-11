@@ -199,7 +199,7 @@ Each entry is `ClassName: {path: …, …}`, where `path` points at the
 Python module defining that class (prefix-relative paths are resolved
 here, as is `rg_matrix`). Every other key is forwarded verbatim to the
 class constructor, which must also accept `coefficients=` and
-`rge_dict=` and expose `compute_chi2`, `num_data` and `param_names`.
+`rge_dict=` and expose `compute_chi2` and an integer `num_data`.
 
 `group` is the one exception: it is read by `data_groups` for the
 report/Fisher aggregation, and `load_external_chi2` does not forward it.
@@ -221,7 +221,7 @@ is what a runcard writes: a list of the entries below, each loaded into
 a :class:`Fit`. It is a namespace list, so a provider can take a single
 ``fit`` and be collected over ``("fits",)``.
 
-Each entry is the name of a fit, or a mapping
+Each entry is the name of a fit, or a mapping::
 
     - name: my_fit                     # mandatory, the fit directory name
       path: smefit_results/fits        # optional, where to look for it

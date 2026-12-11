@@ -1,0 +1,20 @@
+# SMEFiT tutorial — compare the three linear fits.
+# Run from the directory holding the fit folders ttV/, tt_mtt/ and combined/.
+fits:
+  - {name: ttV, path: '.', label: '$t\bar{t}V$', contours: gaussian}
+  - {name: tt_mtt, path: '.', label: '$t\bar{t}\ (m_{t\bar{t}})$', contours: gaussian}
+  - {name: combined, path: '.', label: '$t\bar{t}V + t\bar{t}$', contours: gaussian}
+
+bounds_levels: [95]
+
+template_text: |
+  # Exercise 1 and 2: linear fits
+  ## 95% CL contours
+  {@plot_posterior_contours_comparison@}
+  ## 95% CL bounds
+  {@coefficient_bounds_comparison_table@}
+  ## Fit quality per dataset
+  {@datasets_chi2_comparison_table@}
+
+actions_:
+  - report(main=True)

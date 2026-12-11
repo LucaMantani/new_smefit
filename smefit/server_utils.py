@@ -2,12 +2,16 @@
 Tools to upload/download resources to/from the Nikhef SURFdrive server via WebDAV.
 
 Two server profiles are supported:
-  public  – read-only credentials are bundled with the package (no setup needed).
-             Team members with write access store their credentials under the
-             'public' key in ~/.config/smefit/server.yaml.
-  private – requires a 'private' key in ~/.config/smefit/server.yaml.
 
-Config file format (~/.config/smefit/server.yaml):
+public
+    Read-only credentials are bundled with the package (no setup needed).
+    Team members with write access store their credentials under the
+    'public' key in ~/.config/smefit/server.yaml.
+private
+    Requires a 'private' key in ~/.config/smefit/server.yaml.
+
+Config file format (~/.config/smefit/server.yaml)::
+
     public:
       webdav_hostname: https://surfdrive.surf.nl/public.php/webdav/
       webdav_login:    <write-token>

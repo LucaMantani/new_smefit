@@ -167,7 +167,8 @@ def _runcard_fit_action(config: Mapping) -> Optional[Dict]:
     """What the fit action a runcard ran says about the fit.
 
     The first fit action of the list is the one that produced the fit: a
-    runcard runs a single fit, whatever else it lists alongside it. Everything
+    runcard runs a single fit, whatever else it lists alongside it, which
+    ``smefitConfig.parse_actions_`` enforces before anything runs. Everything
     known about how a fit was produced is read from that one name, through
     :func:`_parse_fit_action`.
 

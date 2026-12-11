@@ -90,14 +90,6 @@ def _prompt_profile(profile: str) -> dict | None:
     }
 
 
-def _prompt_name() -> str | None:
-    """Interactively ask for the name shown in the registry. Returns None if skipped."""
-    answer = input(
-        f"\nName shown in the registry (press Enter to use '{getpass.getuser()}'): "
-    )
-    return answer.strip() or None
-
-
 def _write_config(config: dict) -> None:
     path = server_utils.CONFIG_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,12 +155,13 @@ def run(args: argparse.Namespace) -> None:
             sys.exit(1)
 
     # One name per user. --name wins; a file that already carries one is left
-    # alone; otherwise ask, and an empty answer leaves the OS login in charge.
-    name = args.name
-    if not name and server_utils._configured_name(config) is None:
-        name = _prompt_name()
-    if name:
-        config["name"] = name
+    # alone; otherwise user_name() asks (at a terminal) or takes the OS login.
+    if args.name and args.name.strip():
+        config["name"] = args.name.strip()
+    elif server_utils._configured_name(config) is None:
+        name = server_utils.user_name(config, ask=True)
+        if name is not None:
+            config["name"] = name
 
     _write_config(config)
 

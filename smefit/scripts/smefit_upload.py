@@ -98,6 +98,10 @@ def _local_upload(args, message: str | None) -> None:
         except EOFError:
             pass
 
+    # Read before anything moves: an unreadable credentials file must leave the
+    # source where it is, not moved and missing from the registry.
+    uploaded_by = user_name()
+
     subdir = "fits" if args.resource_type == "fit" else "reports"
     dest = local_results_dir / subdir / args.resource_name
 
@@ -117,7 +121,7 @@ def _local_upload(args, message: str | None) -> None:
 
     entry = {
         "created_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        "uploaded_by": user_name(),
+        "uploaded_by": uploaded_by,
     }
     if args.resource_type == "fit":
         has_rge = _detect_has_rge(dest)

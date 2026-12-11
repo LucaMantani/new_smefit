@@ -46,8 +46,8 @@ private:
 
 `name` is one per user: the same on both servers, and for local uploads
 (`smefit_upload --local`). It is personal, so a shared credentials file normally
-leaves it out; the setup takes it from `--name`, or asks for it. Without a name
-your OS login is recorded. A `name` under a profile, the older format, is still
+leaves it out; the setup takes it from `--name`, or asks for it at a terminal.
+An empty answer, or a setup run without a terminal, records your OS login. A `name` under a profile, the older format, is still
 read when there is no top-level one (the private profile first).
 
 Credentials are saved to `~/.config/smefit/server.yaml` (mode 600).

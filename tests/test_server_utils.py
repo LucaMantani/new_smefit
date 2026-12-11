@@ -18,6 +18,7 @@ import logging
 import pathlib
 import re
 import shutil
+import sys
 import tarfile
 import types
 from collections.abc import Callable, Iterator
@@ -311,15 +312,23 @@ class TestSetupScripts:
 
     @pytest.fixture
     def answers(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-        """Replies to the prompts, in order; an unexpected prompt fails the test."""
-        replies: list[str] = []
+        """Replies to the prompts, at a terminal, in order.
+
+        An unexpected prompt fails the test; a reply that is an exception is
+        raised instead, as ``input`` does on a closed stdin.
+        """
+        replies: list[str | BaseException] = []
 
         def reply(prompt: str = "") -> str:
             assert replies, f"unexpected prompt: {prompt!r}"
-            return replies.pop(0)
+            answer = replies.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
 
         monkeypatch.setattr("builtins.input", reply)
         monkeypatch.setattr("getpass.getpass", reply)
+        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
         return replies
 
     def run(
@@ -365,7 +374,9 @@ class TestSetupScripts:
         assert server_utils._load_config()["private"] == PRIVATE_PROFILE
 
     @pytest.mark.parametrize(
-        ("answer", "expected"), [("  Alice ", "Alice"), ("", None)]
+        ("answer", "expected"),
+        [("  Alice ", "Alice"), ("", OS_LOGIN), (EOFError(), OS_LOGIN)],
+        ids=["answered", "empty", "eof"],
     )
     def test_prompts_for_a_missing_name(
         self,
@@ -373,15 +384,57 @@ class TestSetupScripts:
         argv: list[str],
         config_path: pathlib.Path,
         source: pathlib.Path,
-        answers: list[str],
+        answers: list[str | BaseException],
         monkeypatch: pytest.MonkeyPatch,
-        answer: str,
-        expected: str | None,
+        answer: str | BaseException,
+        expected: str,
     ) -> None:
         answers.append(answer)
         self.run(module, argv, monkeypatch, str(source))
         assert not answers
-        assert server_utils._load_config().get("name") == expected
+        assert server_utils._load_config()["name"] == expected
+
+    def test_blank_name_option_is_ignored(
+        self,
+        module: str,
+        argv: list[str],
+        config_path: pathlib.Path,
+        source: pathlib.Path,
+        answers: list[str | BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        answers.append(USER_NAME)
+        self.run(module, argv, monkeypatch, str(source), "--name", "   ")
+        assert not answers
+        assert server_utils._load_config()["name"] == USER_NAME
+
+    def test_name_option_is_stripped(
+        self,
+        module: str,
+        argv: list[str],
+        config_path: pathlib.Path,
+        source: pathlib.Path,
+        answers: list[str | BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self.run(module, argv, monkeypatch, str(source), "--name", f" {USER_NAME} ")
+        assert server_utils._load_config()["name"] == USER_NAME
+
+    def test_no_prompt_without_a_terminal(
+        self,
+        module: str,
+        argv: list[str],
+        config_path: pathlib.Path,
+        source: pathlib.Path,
+        answers: list[str | BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+        self.run(module, argv, monkeypatch, str(source))
+        assert server_utils._load_config() == {
+            "name": OS_LOGIN,
+            "private": PRIVATE_PROFILE,
+        }
 
     @pytest.mark.parametrize(
         "named",
@@ -509,6 +562,53 @@ class TestUserName:
         write_config(config_path, private=PRIVATE_PROFILE)
         assert server_utils.user_name() == OS_LOGIN
 
+    @pytest.mark.usefixtures("config_path")
+    def test_blank_name_counts_as_missing(self) -> None:
+        config = {"name": "  ", "private": {**PRIVATE_PROFILE, "name": USER_NAME}}
+        assert server_utils.user_name(config) == USER_NAME
+        assert server_utils.user_name({"name": "  "}) == OS_LOGIN
+
+    @pytest.mark.parametrize("error", [KeyError, OSError])
+    def test_none_without_an_os_login(
+        self,
+        config_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: type[Exception],
+    ) -> None:
+        def no_login() -> str:
+            raise error("no login")
+
+        monkeypatch.setattr(server_utils.getpass, "getuser", no_login)
+        assert server_utils.user_name() is None
+
+    def test_no_prompt_without_a_terminal(
+        self, config_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_prompt(prompt: str = "") -> str:
+            raise AssertionError(f"unexpected prompt: {prompt!r}")
+
+        monkeypatch.setattr("builtins.input", no_prompt)
+        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+        assert server_utils.user_name(ask=True) == OS_LOGIN
+
+    def test_upload_without_any_name_records_none(
+        self,
+        fake_server: FakeWebDAV,
+        config_path: pathlib.Path,
+        work: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def no_login() -> str:
+            raise OSError("no login")
+
+        monkeypatch.setattr(server_utils.getpass, "getuser", no_login)
+        write_config(config_path, private=PRIVATE_PROFILE)
+        Uploader().upload("report", "r", make_report(work, "r"))
+        server_utils.trash("report", "r")
+        entry = server_utils._read_bin_registry(fake_server)["report/r"]
+        assert entry["deleted_by"] is None
+        assert entry["original_meta"]["uploaded_by"] is None
+
     def test_same_name_on_both_servers(
         self,
         fake_server: FakeWebDAV,
@@ -564,6 +664,31 @@ class TestUserName:
         smefit_upload._local_upload(args, message=None)
         registry = server_utils._read_local_registry(results)
         assert registry["fits"]["fit_a"]["uploaded_by"] == USER_NAME
+
+    @pytest.mark.usefixtures("root_logger_restored")
+    def test_local_upload_moves_nothing_on_a_broken_config(
+        self,
+        config_path: pathlib.Path,
+        work: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        config_path.write_text("name: [unclosed\n")
+        results = tmp_path / "smefit_results"
+        monkeypatch.setattr(paths, "get_local_results_dir", lambda: results)
+        smefit_upload = importlib.import_module("smefit.scripts.smefit_upload")
+        src = make_fit(work)
+        args = argparse.Namespace(
+            resource_type="fit",
+            resource_name="fit_a",
+            local_path=str(src),
+            project="some_project",
+            force=False,
+        )
+        with pytest.raises(yaml.YAMLError):
+            smefit_upload._local_upload(args, message=None)
+        assert src.exists()
+        assert not (results / "fits" / "fit_a").exists()
 
 
 class TestGetClient:

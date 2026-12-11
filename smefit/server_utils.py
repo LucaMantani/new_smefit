@@ -8,7 +8,7 @@ Two server profiles are supported:
   private – requires a 'private' key in ~/.config/smefit/server.yaml.
 
 Config file format (~/.config/smefit/server.yaml):
-    name: <shown in the registry next to what you upload>   # optional
+    name: <shown in the registry next to what you upload>   # optional, else "anonymous"
     public:
       webdav_hostname: https://surfdrive.surf.nl/public.php/webdav/
       webdav_login:    <write-token>
@@ -30,11 +30,9 @@ records which fits have one.
 """
 
 import datetime
-import getpass
 import json
 import logging
 import pathlib
-import sys
 import tarfile
 import tempfile
 from typing import Any
@@ -111,37 +109,22 @@ def _configured_name(config: dict) -> str | None:
     return None
 
 
-def _os_login() -> str | None:
-    """Return the OS login, or None where there is none (e.g. some containers)."""
-    try:
-        return getpass.getuser()
-    except (KeyError, OSError):
-        return None
+ANONYMOUS = "anonymous"
 
 
-def user_name(config: dict | None = None, *, ask: bool = False) -> str | None:
+def user_name(config: dict | None = None) -> str:
     """Return the name recorded next to what the user uploads or deletes.
 
-    There is one per user: the same on either server and for local uploads. In
-    order: the name set in the credentials file; with *ask*, and only at a
-    terminal, the user's answer to a prompt; the OS login; None. It never raises
-    for want of a name, only if the credentials file cannot be read.
+    There is one per user: the same on either server and for local uploads. It
+    is the name set in the credentials file, else ``ANONYMOUS``: a name is never
+    guessed, so nothing personal reaches a registry unless the user put it in
+    the file. It never raises for want of a name, only if the credentials file
+    cannot be read.
     """
     if config is None:
         config = _load_config()
     name = _configured_name(config)
-    if name is not None:
-        return name
-    login = _os_login()
-    if ask and sys.stdin.isatty():
-        hint = f"press Enter to use '{login}'" if login else "optional"
-        try:
-            answer = input(f"\nName shown in the registry ({hint}): ").strip()
-        except EOFError:
-            answer = ""
-        if answer:
-            return answer
-    return login
+    return name if name is not None else ANONYMOUS
 
 
 def _auto_server(config: dict, need_write: bool) -> str:

@@ -47,7 +47,6 @@ PUBLIC_PROFILE = {
     "webdav_password": "public-password",
 }
 USER_NAME = "Tester"
-OS_LOGIN = "os-login"
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +181,6 @@ def config_path(
 ) -> pathlib.Path:
     path = tmp_path / "server.yaml"
     monkeypatch.setattr(server_utils, "CONFIG_PATH", path)
-    monkeypatch.setattr(server_utils.getpass, "getuser", lambda: OS_LOGIN)
     return path
 
 
@@ -375,7 +373,7 @@ class TestSetupScripts:
 
     @pytest.mark.parametrize(
         ("answer", "expected"),
-        [("  Alice ", "Alice"), ("", OS_LOGIN), (EOFError(), OS_LOGIN)],
+        [("  Alice ", "Alice"), ("", None), (EOFError(), None)],
         ids=["answered", "empty", "eof"],
     )
     def test_prompts_for_a_missing_name(
@@ -387,12 +385,13 @@ class TestSetupScripts:
         answers: list[str | BaseException],
         monkeypatch: pytest.MonkeyPatch,
         answer: str | BaseException,
-        expected: str,
+        expected: str | None,
     ) -> None:
         answers.append(answer)
         self.run(module, argv, monkeypatch, str(source))
         assert not answers
-        assert server_utils._load_config()["name"] == expected
+        assert server_utils._load_config().get("name") == expected
+        assert server_utils.user_name() == (expected or server_utils.ANONYMOUS)
 
     def test_blank_name_option_is_ignored(
         self,
@@ -431,10 +430,42 @@ class TestSetupScripts:
     ) -> None:
         monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
         self.run(module, argv, monkeypatch, str(source))
+        assert server_utils._load_config() == {"private": PRIVATE_PROFILE}
+        assert server_utils.user_name() == server_utils.ANONYMOUS
+
+    def test_blank_name_in_the_file_counts_as_missing(
+        self,
+        module: str,
+        argv: list[str],
+        config_path: pathlib.Path,
+        source: pathlib.Path,
+        answers: list[str | BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        source.write_text(
+            "name:   # your name\n" + yaml.safe_dump({"private": PRIVATE_PROFILE})
+        )
+        answers.append(USER_NAME)
+        self.run(module, argv, monkeypatch, str(source))
+        assert not answers
         assert server_utils._load_config() == {
-            "name": OS_LOGIN,
+            "name": USER_NAME,
             "private": PRIVATE_PROFILE,
         }
+
+    def test_blank_name_in_the_file_is_not_written(
+        self,
+        module: str,
+        argv: list[str],
+        config_path: pathlib.Path,
+        source: pathlib.Path,
+        answers: list[str | BaseException],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        source.write_text("name:\n" + yaml.safe_dump({"private": PRIVATE_PROFILE}))
+        answers.append("")
+        self.run(module, argv, monkeypatch, str(source))
+        assert server_utils._load_config() == {"private": PRIVATE_PROFILE}
 
     @pytest.mark.parametrize(
         "named",
@@ -557,57 +588,30 @@ class TestUserName:
             config[profile]["name"] = f"Old {profile}"
         assert server_utils.user_name(config) == expected
 
-    def test_os_login_without_a_name(self, config_path: pathlib.Path) -> None:
-        assert server_utils.user_name() == OS_LOGIN
+    def test_anonymous_without_a_name(self, config_path: pathlib.Path) -> None:
+        assert server_utils.user_name() == server_utils.ANONYMOUS
         write_config(config_path, private=PRIVATE_PROFILE)
-        assert server_utils.user_name() == OS_LOGIN
+        assert server_utils.user_name() == server_utils.ANONYMOUS
 
     @pytest.mark.usefixtures("config_path")
     def test_blank_name_counts_as_missing(self) -> None:
         config = {"name": "  ", "private": {**PRIVATE_PROFILE, "name": USER_NAME}}
         assert server_utils.user_name(config) == USER_NAME
-        assert server_utils.user_name({"name": "  "}) == OS_LOGIN
+        assert server_utils.user_name({"name": "  "}) == server_utils.ANONYMOUS
+        assert server_utils.user_name({"name": None}) == server_utils.ANONYMOUS
 
-    @pytest.mark.parametrize("error", [KeyError, OSError])
-    def test_none_without_an_os_login(
-        self,
-        config_path: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
-        error: type[Exception],
-    ) -> None:
-        def no_login() -> str:
-            raise error("no login")
-
-        monkeypatch.setattr(server_utils.getpass, "getuser", no_login)
-        assert server_utils.user_name() is None
-
-    def test_no_prompt_without_a_terminal(
-        self, config_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def no_prompt(prompt: str = "") -> str:
-            raise AssertionError(f"unexpected prompt: {prompt!r}")
-
-        monkeypatch.setattr("builtins.input", no_prompt)
-        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
-        assert server_utils.user_name(ask=True) == OS_LOGIN
-
-    def test_upload_without_any_name_records_none(
+    def test_upload_without_a_name_records_anonymous(
         self,
         fake_server: FakeWebDAV,
         config_path: pathlib.Path,
         work: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        def no_login() -> str:
-            raise OSError("no login")
-
-        monkeypatch.setattr(server_utils.getpass, "getuser", no_login)
         write_config(config_path, private=PRIVATE_PROFILE)
         Uploader().upload("report", "r", make_report(work, "r"))
         server_utils.trash("report", "r")
         entry = server_utils._read_bin_registry(fake_server)["report/r"]
-        assert entry["deleted_by"] is None
-        assert entry["original_meta"]["uploaded_by"] is None
+        assert entry["deleted_by"] == server_utils.ANONYMOUS
+        assert entry["original_meta"]["uploaded_by"] == server_utils.ANONYMOUS
 
     def test_same_name_on_both_servers(
         self,
@@ -630,17 +634,6 @@ class TestUserName:
             USER_NAME,
             USER_NAME,
         ]
-
-    def test_upload_without_a_name_records_the_os_login(
-        self,
-        fake_server: FakeWebDAV,
-        config_path: pathlib.Path,
-        work: pathlib.Path,
-    ) -> None:
-        write_config(config_path, private=PRIVATE_PROFILE)
-        Uploader().upload("report", "r", make_report(work, "r"))
-        registry = server_utils._read_registry(fake_server)
-        assert registry["reports"]["r"]["uploaded_by"] == OS_LOGIN
 
     @pytest.mark.usefixtures("root_logger_restored")
     def test_local_upload_records_the_same_name(

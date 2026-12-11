@@ -26,7 +26,8 @@ Expected YAML format (include only the profiles you have access to):
 'name' is what the registry shows next to everything you upload or delete: the
 same on either server, and for local uploads. It is personal, so a shared
 template normally leaves it out: pass it with --name, or answer the prompt.
-Without one your OS login is used.
+Without one, "anonymous" is recorded; no 'name' is written, so you can add one
+later.
 
 'smefit_server setup' runs the same code.
 """
@@ -59,7 +60,8 @@ def _validate(config: dict) -> None:
         )
     if not set(config) & set(_PROFILES):
         raise ValueError("Credentials file contains no profiles.")
-    if "name" in config:
+    # A blank 'name:' (a template's placeholder) counts as no name at all.
+    if config.get("name") is not None:
         name = config["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("'name' must be a non-empty string.")
@@ -88,6 +90,21 @@ def _prompt_profile(profile: str) -> dict | None:
         "webdav_login": login,
         "webdav_password": password,
     }
+
+
+def _prompt_name() -> str | None:
+    """Ask for the registry name at a terminal; None if left blank or no terminal."""
+    if not sys.stdin.isatty():
+        return None
+    prompt = (
+        f"\nName shown in the registry "
+        f"(press Enter to stay '{server_utils.ANONYMOUS}'): "
+    )
+    try:
+        answer = input(prompt).strip()
+    except EOFError:
+        return None
+    return answer or None
 
 
 def _write_config(config: dict) -> None:
@@ -155,11 +172,14 @@ def run(args: argparse.Namespace) -> None:
             sys.exit(1)
 
     # One name per user. --name wins; a file that already carries one is left
-    # alone; otherwise user_name() asks (at a terminal) or takes the OS login.
+    # alone; otherwise ask at a terminal. No answer writes no 'name': the
+    # registry then records server_utils.ANONYMOUS.
+    if config.get("name") is None:
+        config.pop("name", None)
     if args.name and args.name.strip():
         config["name"] = args.name.strip()
     elif server_utils._configured_name(config) is None:
-        name = server_utils.user_name(config, ask=True)
+        name = _prompt_name()
         if name is not None:
             config["name"] = name
 

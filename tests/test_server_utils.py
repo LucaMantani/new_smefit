@@ -282,7 +282,7 @@ class TestConfig:
 
 @pytest.fixture
 def root_logger_restored() -> Iterator[None]:
-    """Undo the handler the setup scripts attach to the root logger on import."""
+    """Undo the handlers the scripts add to the root logger, in main() or on import."""
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     yield

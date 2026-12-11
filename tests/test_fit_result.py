@@ -977,6 +977,25 @@ def test_group_free_parameters_lists_every_coefficient_fitted():
     assert FitResultGroup([r1, r2]).free_parameters == ["OpA", "OpB"]
 
 
+def test_group_best_fit_point_takes_each_coefficient_from_its_own_fit():
+    """An individual fit also stores the other coefficients, at their fixed
+    values: the group must read each one from the fit that varied it."""
+    r1 = FitResult(
+        free_parameters=["OpA"],
+        best_fit_point={"OpA": 1.0, "OpB": 0.0},
+        max_loglikelihood=-5.0,
+        num_data=10,
+    )
+    r2 = FitResult(
+        free_parameters=["OpB"],
+        best_fit_point={"OpA": 0.0, "OpB": 2.0},
+        max_loglikelihood=-5.0,
+        num_data=10,
+    )
+
+    assert FitResultGroup([r1, r2]).best_fit_point == {"OpA": 1.0, "OpB": 2.0}
+
+
 def test_group_samples_merges_the_individual_posteriors():
     """Each coefficient's samples come from its own single-parameter fit."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.2])

@@ -419,6 +419,11 @@ protection against misspelling it.
    conventions must be added to `EXTRA_ACTION_NAMES` in
    `scripts/generate_skill_reference.py`, or it will be documented as
    "never write this under `actions_:`".
+   **A new report table** in `smefit.tables` takes `table` from
+   `smefit.latex_tables`, not `reportengine.table`: it writes `<name>.tex`
+   beside `<name>.csv`, and `tests/test_tables.py` fails for a table without
+   it. Only `dataset_table` opts out (`csv_table`), because its cells are
+   markdown links and `write_dataset_table` is its LaTeX form.
 5. **A new fit action** must be named `run_<fit type>_fit`, or
    `run_individual_<fit type>_fits` when it fits one coefficient at a time:
    `_parse_fit_action` (`smefit/fit_result.py`) reads the fit type and

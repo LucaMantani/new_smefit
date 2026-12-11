@@ -744,7 +744,8 @@ template_text: |
   the block it has.
 - Each dataset is evaluated on its own block of the fit covariance matrix:
   correlations between datasets are left out, of the totals too.
-- Written to `tables/datasets_chi2_comparison_table.csv`.
+- Written to `tables/datasets_chi2_comparison_table.csv`, and as LaTeX to
+  `tables/datasets_chi2_comparison_table.tex`, like every report table.
 - Fits run one coefficient at a time (`run_individual_*_fits`) are refused:
   their best-fit values are not one point of the likelihood.
 
@@ -760,7 +761,8 @@ template_text: |
   {@data_groups_chi2_comparison_table@}
 ```
 
-Written to `tables/data_groups_chi2_comparison_table.csv` (no blank rows).
+Written to `tables/data_groups_chi2_comparison_table.csv` and `.tex` (no
+blank rows).
 
 ### Configuring an action
 

@@ -524,6 +524,14 @@ actions_:
 - A coefficient one fit did not sample just has no histogram from it. Fits run
   with `run_individual_*_fits` are accepted by both: the marginals are what
   each sampled.
+- `show_best_fit: true` marks each fit's stored best-fit point in its colour:
+  a dashed line on the histograms, a dot on the bars of
+  `plot_coefficient_bounds(_comparison)`, a cross on
+  `plot_posterior_contours(_comparison)`. A top-level key, so one switch marks
+  every posterior plot of the report. The point maximises the likelihood, not
+  the marginal drawn, so it need not sit at a histogram's peak or inside an
+  interval; a sampler's is its best sample, and an individual fit's is each
+  coefficient's own best fit.
 
 ### Any action on a finished fit: `fitcontext`
 

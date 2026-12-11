@@ -153,7 +153,7 @@ Work through these in order; stop as soon as you have a confident root cause.
 - `Grep` for `Traceback`, `Error`, `Exception`, and `Unknown key` in any
   captured logs or scratch-run stdout/stderr.
 - `Read` on `fit_results.json`, `input/runcard.yaml`, and log files under
-  `individual_fits/`, `ultranest_logs/`, `blackjax_logs/`.
+  `ultranest_logs/`, `blackjax_logs/`.
 - `Glob` to locate output directories, log files, or `rge_matrix.pkl` when
   only a parent path is given rather than an exact output directory.
 - `Bash` for running `validate_runcard.py` / `smefit_db.py`, running a

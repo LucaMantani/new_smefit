@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import scipy.stats
+from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection, PathCollection
 from matplotlib.contour import ContourSet
 from matplotlib.patches import Ellipse, Rectangle
@@ -313,6 +314,7 @@ def _fit(
     action="run_analytic_fit",
     use_quad=False,
     contours="kde",
+    best_fit=None,
 ):
     """A joint fit holding the given posterior samples.
 
@@ -324,7 +326,9 @@ def _fit(
     return Fit(
         fit_results=FitResult(
             free_parameters=list(free),
-            best_fit_point={name: 0.0 for name in free},
+            best_fit_point=(
+                best_fit if best_fit is not None else {name: 0.0 for name in free}
+            ),
             max_loglikelihood=-1.0,
             num_data=10,
             samples={name: jnp.array(vals) for name, vals in samples.items()},
@@ -826,6 +830,146 @@ def test_plot_posterior_histograms_comparison_overlays_an_individual_fit_on_a_jo
     assert [t.get_text() for t in legend.get_texts()] == ["joint", "individual"]
 
 
+def _dashed_lines(ax: Axes) -> list[tuple[float, str]]:
+    """The best-fit lines of a histogram panel, as ``(x, colour)``."""
+    return [
+        (line.get_xdata()[0], matplotlib.colors.to_hex(line.get_color()))
+        for line in ax.get_lines()
+        if line.get_linestyle() == "--"
+    ]
+
+
+def test_plot_posterior_histograms_draws_no_best_fit_by_default() -> None:
+    fig = plot_posterior_histograms(
+        _fit(
+            samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+            best_fit={"OpA": 0.1, "OpZZ": -0.2},
+        ),
+        latex_label=_plain,
+    )
+
+    assert all(not ax.get_lines() for ax in _visible(fig))
+    (legend,) = fig.legends
+    assert [t.get_text() for t in legend.get_texts()] == ["my_fit"]
+
+
+def test_plot_posterior_histograms_marks_each_fit_best_fit_in_its_colour() -> None:
+    """One dashed line per fit per panel, at the stored value, in the fit's
+    colour; the legend gains one grey entry."""
+    first = _fit(
+        samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+        best_fit={"OpA": 0.1, "OpZZ": -0.2},
+        fit_name="a",
+    )
+    second = _fit(
+        samples={"OpA": _GAUSS, "OpZZ": _GAUSS},
+        best_fit={"OpA": 0.3, "OpZZ": 0.4},
+        fit_name="b",
+    )
+    fig = plot_posterior_histograms_comparison(
+        [first, second], latex_label=_plain, show_best_fit=True
+    )
+
+    panel_a, panel_zz = _visible(fig)
+    assert _dashed_lines(panel_a) == [
+        (pytest.approx(0.1), matplotlib.colors.to_hex("C0")),
+        (pytest.approx(0.3), matplotlib.colors.to_hex("C1")),
+    ]
+    assert _dashed_lines(panel_zz) == [
+        (pytest.approx(-0.2), matplotlib.colors.to_hex("C0")),
+        (pytest.approx(0.4), matplotlib.colors.to_hex("C1")),
+    ]
+    (legend,) = fig.legends
+    assert [t.get_text() for t in legend.get_texts()] == [
+        "a",
+        "b",
+        r"$\mathrm{Best\ fit}$",
+    ]
+    assert legend.legend_handles[-1].get_linestyle() == "--"
+    assert matplotlib.colors.to_hex(
+        legend.legend_handles[-1].get_color()
+    ) == matplotlib.colors.to_hex("grey")
+
+
+def test_plot_posterior_histograms_marks_a_constrained_coefficient_best_fit() -> None:
+    """best_fit_point carries the expr coefficients too, so their panel gets
+    its line with the free ones."""
+    fit = _fit(
+        free=["OpA"],
+        samples={"OpA": _GAUSS, "OpSq": _GAUSS**2},
+        best_fit={"OpA": 0.5, "OpSq": 0.25},
+    )
+    fit.fit_runcard["coefficients"] = {
+        "OpA": {"free": True},
+        "OpSq": {"free": False, "vars": ["OpA"], "expr": "OpA**2"},
+    }
+    fig = plot_posterior_histograms(fit, latex_label=_plain, show_best_fit=True)
+
+    _, panel_sq = _visible(fig)
+    assert _dashed_lines(panel_sq) == [
+        (pytest.approx(0.25), matplotlib.colors.to_hex("C0"))
+    ]
+
+
+def test_plot_posterior_histograms_comparison_leaves_a_fit_best_fit_off_panels_it_lacks() -> (
+    None
+):
+    """A fit draws no line on the panel of a coefficient it did not sample,
+    even one its best_fit_point happens to hold."""
+    first = _fit(
+        free=["OpA"],
+        samples={"OpA": _GAUSS},
+        best_fit={"OpA": 0.1, "OpB": 9.0},
+        fit_name="a",
+    )
+    second = _fit(
+        free=["OpA", "OpB"],
+        samples={"OpA": _GAUSS, "OpB": _GAUSS},
+        best_fit={"OpA": 0.3, "OpB": 0.4},
+        fit_name="b",
+    )
+    fig = plot_posterior_histograms_comparison(
+        [first, second], latex_label=_plain, show_best_fit=True
+    )
+
+    _, panel_b = _visible(fig)
+    assert _dashed_lines(panel_b) == [
+        (pytest.approx(0.4), matplotlib.colors.to_hex("C1"))
+    ]
+
+
+def test_plot_posterior_histograms_marks_an_individual_fit_best_fit_per_coefficient() -> (
+    None
+):
+    """Each panel takes the best fit of its coefficient's own fit, not the
+    fixed value another individual fit stored for it."""
+    fit = Fit(
+        fit_results=FitResultGroup(
+            [
+                FitResult(
+                    free_parameters=[name],
+                    best_fit_point={"OpA": 0.0, "OpB": 0.0, name: value},
+                    max_loglikelihood=-1.0,
+                    num_data=10,
+                    samples={name: jnp.array(_GAUSS)},
+                )
+                for name, value in [("OpA", 0.1), ("OpB", 0.2)]
+            ]
+        ),
+        fit_name="my_individual_fit",
+        fit_runcard={"actions_": ["run_individual_analytic_fits"]},
+    )
+    fig = plot_posterior_histograms(fit, latex_label=_plain, show_best_fit=True)
+
+    panel_a, panel_b = _visible(fig)
+    assert _dashed_lines(panel_a) == [
+        (pytest.approx(0.1), matplotlib.colors.to_hex("C0"))
+    ]
+    assert _dashed_lines(panel_b) == [
+        (pytest.approx(0.2), matplotlib.colors.to_hex("C0"))
+    ]
+
+
 def test_plot_posterior_histograms_graph_resolves(tmp_path):
     """The template runcard resolves through reportengine, which checks the
     annotations that calling the provider directly skips."""
@@ -874,13 +1018,20 @@ def _bounds_fit(
     samples: dict[str, list[float]] | None = None,
     fit_name: str = "my_fit",
     label: str | None = None,
+    best_fit: dict[str, float] | None = None,
 ) -> Fit:
     """A joint fit whose posterior is uniform on [0, 1] for every coefficient,
     so its equal-tailed intervals are known by heart."""
     if samples is None:
         grid = list(np.linspace(0.0, 1.0, 1001))
         samples = {"OpA": grid, "OpZZ": grid}
-    return _fit(free=list(samples), samples=samples, fit_name=fit_name, label=label)
+    return _fit(
+        free=list(samples),
+        samples=samples,
+        fit_name=fit_name,
+        label=label,
+        best_fit=best_fit,
+    )
 
 
 def _bars(ax: matplotlib.axes.Axes) -> list[tuple[float, float, float, float]]:
@@ -893,6 +1044,19 @@ def _bars(ax: matplotlib.axes.Axes) -> list[tuple[float, float, float, float]]:
             (low, y), (high, _) = seg
             bars.append((float(y), float(low), float(high), float(width)))
     return bars
+
+
+def _dots(ax: matplotlib.axes.Axes) -> list[tuple[float, float, str]]:
+    """Every best-fit dot drawn, as ``(x, y, colour)``."""
+    return [
+        (
+            float(line.get_xdata()[0]),
+            float(line.get_ydata()[0]),
+            matplotlib.colors.to_hex(line.get_color()),
+        )
+        for line in ax.get_lines()
+        if line.get_marker() == "o"
+    ]
 
 
 def _one_figure(action, *args, **kwargs) -> matplotlib.figure.Figure:
@@ -1111,13 +1275,18 @@ def test_plot_coefficient_bounds_symlog_axis_and_limits() -> None:
     assert ax.get_xlim() == (-5.0, 5.0)
 
 
-def _unit_and_narrow_fit(narrow_width: float, fit_name: str = "my_fit") -> Fit:
+def _unit_and_narrow_fit(
+    narrow_width: float,
+    fit_name: str = "my_fit",
+    best_fit: dict[str, float] | None = None,
+) -> Fit:
     """``OpA`` uniform on [0, 1] and ``OpZZ`` uniform on [0, narrow_width]: the
     second row is that much narrower than the first."""
     unit = np.linspace(0.0, 1.0, 1001)
     return _bounds_fit(
         samples={"OpA": list(unit), "OpZZ": list(narrow_width * unit)},
         fit_name=fit_name,
+        best_fit=best_fit,
     )
 
 
@@ -1267,6 +1436,159 @@ def test_plot_coefficient_bounds_comparison_rescaling_can_be_switched_off() -> N
     upper, lower = sorted(_row_bars(ax, "OpZZ"), key=lambda bar: -bar[0])
     for (_, low, high, _), fit in [(upper, loose), (lower, tight)]:
         assert (low, high) == pytest.approx(fit.confidence_bounds(95.0)["OpZZ"][0])
+
+
+def test_plot_coefficient_bounds_draws_no_best_fit_by_default() -> None:
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        _bounds_fit(best_fit={"OpA": 0.4, "OpZZ": 0.6}),
+        latex_label=_plain,
+    )
+
+    ax = fig.axes[0]
+    assert _dots(ax) == []
+    assert r"$\mathrm{Best\ fit}$" not in [
+        t.get_text() for t in ax.get_legend().get_texts()
+    ]
+
+
+def test_plot_coefficient_bounds_marks_each_fit_best_fit_on_its_own_bar() -> None:
+    """One dot per fit per row, at the stored value, on the fit's own offset
+    and in its colour; the legend gains one grey entry, after the levels."""
+    first = _bounds_fit(fit_name="a", best_fit={"OpA": 0.4, "OpZZ": 0.6})
+    second = _bounds_fit(fit_name="b", best_fit={"OpA": 0.3, "OpZZ": 0.7})
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [first, second],
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    # each dot on the bar of its fit: same y as that fit's bar on the row
+    bar_y = {
+        (round(y, 9), color)
+        for coll in ax.collections
+        if isinstance(coll, LineCollection)
+        for (_, y), color in [
+            (seg[0], matplotlib.colors.to_hex(c))
+            for seg, c in zip(coll.get_segments(), coll.get_colors())
+        ]
+    }
+    dots = _dots(ax)
+    c0, c1 = (matplotlib.colors.to_hex(c) for c in ("C0", "C1"))
+    assert {(round(x, 9), color) for x, _, color in dots} == {
+        (0.4, c0),
+        (0.6, c0),
+        (0.3, c1),
+        (0.7, c1),
+    }
+    assert {(round(y, 9), color) for _, y, color in dots} == bar_y
+    legend = ax.get_legend()
+    assert legend.get_texts()[-1].get_text() == r"$\mathrm{Best\ fit}$"
+    handle = legend.legend_handles[-1]
+    assert handle.get_marker() == "o"
+    assert matplotlib.colors.to_hex(handle.get_color()) == matplotlib.colors.to_hex(
+        "grey"
+    )
+
+
+def test_plot_coefficient_bounds_scales_the_best_fit_with_its_row() -> None:
+    """The dot is drawn on the row's scale, so it stays on its bars."""
+    fit = _unit_and_narrow_fit(0.003, best_fit={"OpA": 0.5, "OpZZ": 0.002})
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", r"$10^{2}$ OpZZ"]
+    assert sorted(x for x, _, _ in _dots(ax)) == pytest.approx([0.2, 0.5])
+
+
+def test_plot_coefficient_bounds_counts_a_best_fit_outside_its_bars_in_the_rescaling() -> (
+    None
+):
+    """A best fit 0.05 from zero on a row whose bars reach 0.003: scaled by
+    100, as the bars alone would be, it would land at 5, off the axis the
+    unit row sets; the row is scaled by 10 instead."""
+    fit = _unit_and_narrow_fit(0.003, best_fit={"OpA": 0.5, "OpZZ": 0.05})
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", r"$10$ OpZZ"]
+    assert sorted(x for x, _, _ in _dots(ax)) == pytest.approx([0.5, 0.5])
+
+
+def test_plot_coefficient_bounds_comparison_leaves_a_gap_without_a_best_fit() -> None:
+    """A fit with no bars on a row puts no dot there either, even when its
+    best_fit_point holds that coefficient."""
+    grid = list(np.linspace(0.0, 1.0, 101))
+    both = _bounds_fit(fit_name="both", best_fit={"OpA": 0.4, "OpZZ": 0.6})
+    only_b = _bounds_fit(
+        samples={"OpB": grid}, fit_name="only_b", best_fit={"OpA": 9.0, "OpB": 0.5}
+    )
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [both, only_b],
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    dots = _dots(fig.axes[0])
+    assert sorted(x for x, _, _ in dots) == pytest.approx([0.4, 0.5, 0.6])
+
+
+def test_plot_coefficient_bounds_marks_an_individual_fit_best_fit_per_coefficient() -> (
+    None
+):
+    """Each row takes the best fit of its coefficient's own fit, not the
+    fixed value another individual fit stored for it."""
+    fit = Fit(
+        fit_results=FitResultGroup(
+            [
+                FitResult(
+                    free_parameters=[name],
+                    best_fit_point={"OpA": 0.0, "OpZZ": 0.0, name: value},
+                    max_loglikelihood=-1.0,
+                    num_data=10,
+                    samples={name: jnp.linspace(0.0, 1.0, 101)},
+                )
+                for name, value in [("OpA", 0.4), ("OpZZ", 0.6)]
+            ]
+        ),
+        fit_name="my_individual_fit",
+        fit_runcard={"actions_": ["run_individual_analytic_fits"]},
+    )
+
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    ticks = dict(zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()))
+    by_row = {
+        label: [x for x, y, _ in _dots(ax) if abs(y - tick) < 0.5]
+        for label, tick in ticks.items()
+    }
+    assert by_row == {"OpA": [pytest.approx(0.4)], "OpZZ": [pytest.approx(0.6)]}
 
 
 def test_plot_coefficient_bounds_comparison_rejects_no_fits() -> None:
@@ -1636,6 +1958,7 @@ def _contour_fit(
     contours: str = "kde",
     n: int = 400,
     seed: int = 0,
+    best_fit: dict[str, float] | None = None,
 ) -> Fit:
     """A joint fit with a correlated Gaussian posterior over ``names``."""
     rng = np.random.default_rng(seed)
@@ -1649,6 +1972,7 @@ def _contour_fit(
         label=label,
         use_quad=use_quad,
         contours=contours,
+        best_fit=best_fit,
     )
 
 
@@ -1728,6 +2052,33 @@ def test_plot_posterior_contours_follow_the_params_to_plot_order() -> None:
     panels = {_cell(ax): ax for ax in _panels(fig)}
     assert [panels[1, i].get_xlabel() for i in range(2)] == ["OpC", "OpA"]
     assert [panels[j, 0].get_ylabel() for j in range(2)] == ["OpA", "OpB"]
+
+
+def test_plot_posterior_contours_keep_the_tick_labels_of_a_narrow_range_apart() -> None:
+    # a range of a few hundredths labels its ticks with three decimals, too
+    # wide for the five intervals a panel otherwise gets
+    wide = _contour_fit()
+    samples = wide.fit_results.samples
+    assert samples is not None
+    narrow = _fit(
+        free=["OpA", "OpB", "OpC"],
+        samples={name: 0.02 * np.asarray(vals) for name, vals in samples.items()},
+    )
+    fig = plot_posterior_contours(narrow, latex_label=_plain)
+    fig.canvas.draw()
+
+    panels = {_cell(ax): ax for ax in _panels(fig)}
+    for ax in (panels[1, 0], panels[1, 1]):
+        low, high = ax.get_xlim()
+        extents = sorted(
+            tuple(tick.label1.get_window_extent().intervalx)
+            for tick in ax.xaxis.get_major_ticks()
+            if low <= tick.get_loc() <= high
+        )
+        assert len(extents) >= 2
+        assert all(b[0] > a[1] for a, b in zip(extents, extents[1:]))
+    # the unlabelled panel above shares the ticks, so the grids line up
+    assert list(panels[0, 0].get_xticks()) == list(panels[1, 0].get_xticks())
 
 
 def test_plot_posterior_contours_rejects_fewer_than_two_coefficients() -> None:
@@ -2041,6 +2392,134 @@ def test_plot_posterior_contours_comparison_rejects_a_fit_without_samples() -> N
 
     with pytest.raises(ValueError, match="no_samples"):
         plot_posterior_contours_comparison([_contour_fit(), empty], latex_label=_plain)
+
+
+# show_best_fit: the stored best-fit point of each fit, as a cross per panel.
+# Gaussian contours throughout: ellipses are patches, so the collections of a
+# panel are the crosses alone.
+
+_BEST: dict[str, float] = {"OpA": 0.1, "OpB": -0.2, "OpC": 0.3}
+
+
+def _crosses(ax: matplotlib.axes.Axes) -> list[PathCollection]:
+    """The best-fit markers of a panel: what ``scatter`` drew on it."""
+    return [c for c in ax.collections if isinstance(c, PathCollection)]
+
+
+def _legend_labels(fig: matplotlib.figure.Figure) -> list[str]:
+    [legend] = [ax.get_legend() for ax in fig.axes if ax.get_legend() is not None]
+    return [t.get_text() for t in legend.get_texts()]
+
+
+def test_plot_posterior_contours_mark_no_best_fit_by_default() -> None:
+    fig = plot_posterior_contours(
+        _contour_fit(contours="gaussian", best_fit=_BEST), latex_label=_plain
+    )
+
+    assert not any(_crosses(ax) for ax in _panels(fig))
+    assert r"$\mathrm{Best\ fit}$" not in _legend_labels(fig)
+
+
+def test_plot_posterior_contours_mark_the_stored_best_fit_on_every_panel() -> None:
+    fig = plot_posterior_contours(
+        _contour_fit(contours="gaussian", best_fit=_BEST),
+        latex_label=_plain,
+        show_best_fit=True,
+    )
+
+    panels = _panels(fig)
+    assert len(panels) == 3
+    for ax in panels:
+        [cross] = _crosses(ax)
+        # the panel's own pair, read off its labels' cell: x is the column's
+        # coefficient, y the next row's
+        row, col = _cell(ax)
+        x_name, y_name = ("OpA", "OpB", "OpC")[col], ("OpA", "OpB", "OpC")[row + 1]
+        np.testing.assert_allclose(
+            cross.get_offsets(), [[_BEST[x_name], _BEST[y_name]]]
+        )
+        assert matplotlib.colors.to_hex(cross.get_facecolor()[0]) == (
+            matplotlib.colors.to_hex("C0")
+        )
+        # outlined in black, to read on the fill of its own colour
+        [outline] = cross.get_path_effects()
+        assert outline._gc["foreground"] == "black"
+        assert outline._gc["linewidth"] > cross.get_linewidths()[0]
+        # ... all the way round its tips: stroke and cross share projecting caps
+        assert outline._gc["capstyle"] == cross.get_capstyle() == "projecting"
+
+
+def test_plot_posterior_contours_comparison_mark_each_fit_where_it_is_drawn() -> None:
+    """One cross per fit and panel, in the fit's colour; a fit left out of a
+    panel leaves no cross on it either."""
+    fig = plot_posterior_contours_comparison(
+        [
+            _contour_fit(
+                names=("OpA", "OpB"),
+                fit_name="ab",
+                contours="gaussian",
+                best_fit={"OpA": 0.1, "OpB": -0.2},
+            ),
+            _contour_fit(
+                names=("OpA", "OpC"),
+                fit_name="ac",
+                contours="gaussian",
+                best_fit={"OpA": 0.4, "OpC": 0.3},
+            ),
+        ],
+        latex_label=_plain,
+        show_best_fit=True,
+    )
+
+    marked = {
+        _cell(ax): [
+            (matplotlib.colors.to_hex(c.get_facecolor()[0]), *c.get_offsets()[0])
+            for c in _crosses(ax)
+        ]
+        for ax in _panels(fig)
+    }
+    c0, c1 = matplotlib.colors.to_hex("C0"), matplotlib.colors.to_hex("C1")
+    # (OpA, OpB) at (0, 0), (OpA, OpC) at (1, 0), (OpB, OpC) at (1, 1)
+    assert marked[(1, 1)] == []
+    [(color, x, y)] = marked[(0, 0)]
+    assert (color, x, y) == (c0, pytest.approx(0.1), pytest.approx(-0.2))
+    [(color, x, y)] = marked[(1, 0)]
+    assert (color, x, y) == (c1, pytest.approx(0.4), pytest.approx(0.3))
+
+
+def test_plot_posterior_contours_keep_a_best_fit_outside_the_samples_in_view() -> None:
+    """A sampler's best point need not be among the samples it stored."""
+    far = {"OpA": 50.0, "OpB": 0.0}
+    fit = _contour_fit(names=("OpA", "OpB"), contours="gaussian", best_fit=far)
+
+    [unmarked] = plot_posterior_contours(fit, latex_label=_plain).axes
+    [marked] = plot_posterior_contours(fit, latex_label=_plain, show_best_fit=True).axes
+
+    assert unmarked.get_xlim()[1] < 50.0 < marked.get_xlim()[1]
+    assert unmarked.get_ylim() == marked.get_ylim()
+
+
+@pytest.mark.parametrize("names", [("OpA", "OpB"), ("OpA", "OpB", "OpC")])
+def test_plot_posterior_contours_legend_the_best_fit_once_after_the_levels(
+    names: tuple[str, ...],
+) -> None:
+    """In the single panel's legend and in the corner plot's alike."""
+    fig = plot_posterior_contours_comparison(
+        [
+            _contour_fit(names=names, fit_name="a", contours="gaussian"),
+            _contour_fit(names=names, fit_name="b", seed=1, contours="gaussian"),
+        ],
+        latex_label=_plain,
+        show_best_fit=True,
+    )
+
+    assert _legend_labels(fig) == [
+        "a",
+        "b",
+        r"$95\%\ \mathrm{CL}$",
+        r"$68\%\ \mathrm{CL}$",
+        r"$\mathrm{Best\ fit}$",
+    ]
 
 
 def test_plot_coefficient_bounds_labels_the_axis_with_a_coefficient() -> None:

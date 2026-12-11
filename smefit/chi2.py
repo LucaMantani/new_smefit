@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from smefit.whitening import WhitenTransform
 
@@ -98,7 +99,10 @@ def build_datasets_chi2(
     """Build a list of per-dataset chi2 functions.
 
     Datasets use the diagonal block of fit_covmat (cross-dataset
-    correlations are ignored).
+    correlations are ignored). The blocks are sliced and inverted in NumPy
+    and stay NumPy: their shapes differ per dataset, so any eager ``jnp`` op on
+    them, ``jnp.asarray`` included, would compile once per dataset. ``Chi2``
+    calls ``fn`` under ``jax.jit``, which embeds them as constants.
     """
     chi2_list: list[Chi2] = []
 
@@ -106,7 +110,7 @@ def build_datasets_chi2(
         assert eft_model is not None and fit_covmat is not None
 
         def _make_chi2_fn(
-            cv: jnp.ndarray, inv_c: jnp.ndarray, s: int, e: int
+            cv: np.ndarray, inv_c: np.ndarray, s: int, e: int
         ) -> Callable[[jnp.ndarray], jnp.ndarray]:
             def _chi2(coeffs: jnp.ndarray) -> jnp.ndarray:
                 predictions = eft_model.forward_map(coeffs)[s:e]
@@ -115,11 +119,13 @@ def build_datasets_chi2(
 
             return _chi2
 
+        cv = np.asarray(data.cv)
+        covmat = np.asarray(fit_covmat)
         start = 0
         for name, ndata in zip(data.names, data.ndata_list):
             end = start + ndata
-            cv_slice = data.cv[start:end]
-            inv_covmat = jnp.linalg.inv(fit_covmat[start:end, start:end])
+            cv_slice = cv[start:end]
+            inv_covmat = np.linalg.inv(covmat[start:end, start:end])
             chi2_list.append(
                 Chi2(
                     _make_chi2_fn(cv_slice, inv_covmat, start, end),

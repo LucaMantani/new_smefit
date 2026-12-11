@@ -1,4 +1,9 @@
-"""Superallowed beta decays: the LEFT shift the chi2 adds to the SM is V_ud-free."""
+"""
+Superallowed beta decays: the LEFT shift the chi2 adds to the SM is V_ud-free.
+
+Not collected by the main suite or CI (pytest only looks under tests/).
+Run it explicitly: pytest external_chi2/low_energy
+"""
 
 import importlib.util
 import pathlib
@@ -14,10 +19,7 @@ pytest.importorskip("rgevolve")  # optional: pip install rgevolve
 # Ft ~ 5e27 in the chi2 units: its square overflows float32.
 jax.config.update("jax_enable_x64", True)
 
-MODULE = (
-    pathlib.Path(__file__).parents[1]
-    / "external_chi2/low_energy/superallowed_beta_decay.py"
-)
+MODULE = pathlib.Path(__file__).parent / "superallowed_beta_decay.py"
 
 # Expected d(shift)/dc for each coefficient, where the shift is the NP term
 # added to -2 sqrt(2) G_F in the beta-decay amplitude, with rgevolve's V_ud

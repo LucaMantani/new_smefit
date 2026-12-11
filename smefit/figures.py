@@ -679,6 +679,7 @@ def _coefficient_bounds(
     x_min: float | None,
     x_max: float | None,
     rescale_bounds: bool,
+    show_best_fit: bool,
 ) -> Iterator[tuple[Figure, str]]:
     """The shared core of :func:`plot_coefficient_bounds` and
     :func:`plot_coefficient_bounds_comparison`.
@@ -687,7 +688,9 @@ def _coefficient_bounds(
     each is saved under its own suffix. One row per coefficient, top to
     bottom; every fit on its own offset within the row, one colour each; every
     level as a bar of its own width, the widest interval thinnest so the
-    narrower ones read on top of it.
+    narrower ones read on top of it. With ``show_best_fit`` each fit's stored
+    best-fit value is marked on its own offset of every row it has bars on, a
+    dot in its colour.
 
     With ``rescale_bounds`` a row reaching much less far from zero than the
     furthest-reaching one is multiplied by a power of ten, written in its
@@ -706,6 +709,21 @@ def _coefficient_bounds(
     names = list(dict.fromkeys(name for fit in fits for name in fit.bounded_parameters))
     context = ", ".join(fit.fit_name for fit in fits)
     names = select_params(names, params_to_plot, context=context)
+
+    # the value each fit marks, on the rows it has bars on: for a one-at-a-time
+    # fit, each coefficient's own best fit; empty when none is to be marked.
+    # It does not depend on the interval type
+    best_fits: list[dict[str, float]] = []
+    for fit in fits:
+        best_point = fit.fit_results.best_fit_point if show_best_fit else {}
+        bounded = set(fit.bounded_parameters)
+        best_fits.append(
+            {
+                name: float(best_point[name])
+                for name in names
+                if name in bounded and name in best_point
+            }
+        )
 
     for interval_type in interval_types:
         bounds = [
@@ -729,19 +747,24 @@ def _coefficient_bounds(
         widths = np.linspace(1.0, 4.0, len(levels)) if len(levels) > 1 else [2.0]
 
         # one power of ten per row, from everything drawn on it: its fits and
-        # levels share the factor, so they stay comparable within the row. A
+        # levels share the factor, so they stay comparable within the row, and
+        # a marked best fit outside its bars counts too, or it could be scaled
+        # off the axis. A
         # symmetric log axis already answers bounds decades apart, and the two
         # are not combined.
         exponents = [0] * len(names)
         if rescale_bounds and not x_log:
             exponents = rescale_exponents(
                 max(
-                    (
-                        abs(edge)
-                        for per_fit in bounds
-                        for per_level in per_fit.values()
-                        for piece in per_level.get(name, [])
-                        for edge in piece
+                    itertools.chain(
+                        (
+                            abs(edge)
+                            for per_fit in bounds
+                            for per_level in per_fit.values()
+                            for piece in per_level.get(name, [])
+                            for edge in piece
+                        ),
+                        (abs(best[name]) for best in best_fits if name in best),
                     ),
                     default=0.0,
                 )
@@ -758,6 +781,18 @@ def _coefficient_bounds(
                     # posterior is drawn as the disjoint intervals it has
                     for low, high in per_fit[level].get(name, []):
                         ax.hlines(y, low * factor, high * factor, color=color, lw=width)
+                if name in best_fits[fit_idx]:
+                    # above the bars, wider than the thickest, so it reads on
+                    # the bar of its own colour with no outline
+                    ax.plot(
+                        best_fits[fit_idx][name] * factor,
+                        y,
+                        ls="none",
+                        marker="o",
+                        ms=7,
+                        zorder=3,
+                        color=color,
+                    )
 
         ax.axvline(0.0, ls="dashed", color="black", alpha=0.7)
         ax.set_yticks(
@@ -784,6 +819,11 @@ def _coefficient_bounds(
             labels.append(
                 rf"${level:.10g}\%\ \mathrm{{CL}}\ (\mathrm{{{interval_type.upper()}}})$"
             )
+        if show_best_fit:
+            # in grey, like the levels: the dot means the same for every fit,
+            # and each one is drawn in its fit's colour
+            handles.append(Line2D([], [], ls="none", marker="o", ms=7, color="grey"))
+            labels.append(r"$\mathrm{Best\ fit}$")
         ax.legend(
             handles,
             labels,
@@ -808,6 +848,7 @@ def plot_coefficient_bounds(
     x_min: int | float | None = None,
     x_max: int | float | None = None,
     rescale_bounds: bool = True,
+    show_best_fit: bool = False,
 ) -> Iterator[tuple[Figure, str]]:
     """Plot the confidence bounds of one fit, one coefficient per row.
 
@@ -844,9 +885,18 @@ def plot_coefficient_bounds(
         as ``10^2 c``, so that bounds decades apart are all readable on the one
         linear axis. What counts is the largest absolute edge of a row, not the
         width of its intervals: a tight interval far from zero is left alone.
-        One factor per row, shared by every fit and level drawn on it; rows
+        One factor per row, shared by every fit and level drawn on it, a shown
+        best fit included, which also counts in how far the row reaches; rows
         within a decade of the furthest-reaching one are left as they are. On
         by default, and ignored with ``x_log``.
+    show_best_fit : bool, optional
+        Mark the fit's best-fit value with a dot in its colour on its bars,
+        off by default. It is the point the fit stored: the minimum of the
+        chi2 for an analytic or Hessian fit, the best sample for a sampler,
+        and for a fit run one coefficient at a time the best fit of each
+        coefficient's own fit. It maximises the likelihood, not the 1D
+        marginal the intervals come from, so it need not sit at their centre,
+        nor even inside them.
 
     """
     return _coefficient_bounds(
@@ -860,6 +910,7 @@ def plot_coefficient_bounds(
         x_min,
         x_max,
         rescale_bounds,
+        show_best_fit,
     )
 
 
@@ -875,13 +926,14 @@ def plot_coefficient_bounds_comparison(
     x_min: int | float | None = None,
     x_max: int | float | None = None,
     rescale_bounds: bool = True,
+    show_best_fit: bool = False,
 ) -> Iterator[tuple[Figure, str]]:
     """Overlay the confidence bounds of several fits, one coefficient per row.
 
     One figure for the whole ``fits`` list, every fit on its own offset within
     a row and legend-labelled with the ``label`` of its ``fits`` entry (its
     name otherwise). The rows are the union of the fits' coefficients; one a
-    fit did not sample is a gap for that fit. The parameters are those of
+    fit did not sample is a gap for that fit, best-fit dot included. The parameters are those of
     :func:`plot_coefficient_bounds`.
 
     Raises
@@ -901,6 +953,7 @@ def plot_coefficient_bounds_comparison(
         x_min,
         x_max,
         rescale_bounds,
+        show_best_fit,
     )
 
 

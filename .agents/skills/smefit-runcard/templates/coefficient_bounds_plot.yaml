@@ -35,6 +35,10 @@ interval_types: [eti, hdi]
 # ignored with x_log
 # rescale_bounds: false
 
+# mark each fit's best-fit point with a dot in its colour on its bars
+# (default: false)
+show_best_fit: True
+
 # The comparison overlays every fit in one figure, a fit's colour and offset
 # within each row; a coefficient a fit did not sample is a gap for that fit.
 # `with fits` opens a section per fit, each with its own figure.

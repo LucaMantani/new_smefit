@@ -1016,13 +1016,20 @@ def _bounds_fit(
     samples: dict[str, list[float]] | None = None,
     fit_name: str = "my_fit",
     label: str | None = None,
+    best_fit: dict[str, float] | None = None,
 ) -> Fit:
     """A joint fit whose posterior is uniform on [0, 1] for every coefficient,
     so its equal-tailed intervals are known by heart."""
     if samples is None:
         grid = list(np.linspace(0.0, 1.0, 1001))
         samples = {"OpA": grid, "OpZZ": grid}
-    return _fit(free=list(samples), samples=samples, fit_name=fit_name, label=label)
+    return _fit(
+        free=list(samples),
+        samples=samples,
+        fit_name=fit_name,
+        label=label,
+        best_fit=best_fit,
+    )
 
 
 def _bars(ax: matplotlib.axes.Axes) -> list[tuple[float, float, float, float]]:
@@ -1035,6 +1042,19 @@ def _bars(ax: matplotlib.axes.Axes) -> list[tuple[float, float, float, float]]:
             (low, y), (high, _) = seg
             bars.append((float(y), float(low), float(high), float(width)))
     return bars
+
+
+def _dots(ax: matplotlib.axes.Axes) -> list[tuple[float, float, str]]:
+    """Every best-fit dot drawn, as ``(x, y, colour)``."""
+    return [
+        (
+            float(line.get_xdata()[0]),
+            float(line.get_ydata()[0]),
+            matplotlib.colors.to_hex(line.get_color()),
+        )
+        for line in ax.get_lines()
+        if line.get_marker() == "o"
+    ]
 
 
 def _one_figure(action, *args, **kwargs) -> matplotlib.figure.Figure:
@@ -1253,13 +1273,18 @@ def test_plot_coefficient_bounds_symlog_axis_and_limits() -> None:
     assert ax.get_xlim() == (-5.0, 5.0)
 
 
-def _unit_and_narrow_fit(narrow_width: float, fit_name: str = "my_fit") -> Fit:
+def _unit_and_narrow_fit(
+    narrow_width: float,
+    fit_name: str = "my_fit",
+    best_fit: dict[str, float] | None = None,
+) -> Fit:
     """``OpA`` uniform on [0, 1] and ``OpZZ`` uniform on [0, narrow_width]: the
     second row is that much narrower than the first."""
     unit = np.linspace(0.0, 1.0, 1001)
     return _bounds_fit(
         samples={"OpA": list(unit), "OpZZ": list(narrow_width * unit)},
         fit_name=fit_name,
+        best_fit=best_fit,
     )
 
 
@@ -1409,6 +1434,159 @@ def test_plot_coefficient_bounds_comparison_rescaling_can_be_switched_off() -> N
     upper, lower = sorted(_row_bars(ax, "OpZZ"), key=lambda bar: -bar[0])
     for (_, low, high, _), fit in [(upper, loose), (lower, tight)]:
         assert (low, high) == pytest.approx(fit.confidence_bounds(95.0)["OpZZ"][0])
+
+
+def test_plot_coefficient_bounds_draws_no_best_fit_by_default() -> None:
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        _bounds_fit(best_fit={"OpA": 0.4, "OpZZ": 0.6}),
+        latex_label=_plain,
+    )
+
+    ax = fig.axes[0]
+    assert _dots(ax) == []
+    assert r"$\mathrm{Best\ fit}$" not in [
+        t.get_text() for t in ax.get_legend().get_texts()
+    ]
+
+
+def test_plot_coefficient_bounds_marks_each_fit_best_fit_on_its_own_bar() -> None:
+    """One dot per fit per row, at the stored value, on the fit's own offset
+    and in its colour; the legend gains one grey entry, after the levels."""
+    first = _bounds_fit(fit_name="a", best_fit={"OpA": 0.4, "OpZZ": 0.6})
+    second = _bounds_fit(fit_name="b", best_fit={"OpA": 0.3, "OpZZ": 0.7})
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [first, second],
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    # each dot on the bar of its fit: same y as that fit's bar on the row
+    bar_y = {
+        (round(y, 9), color)
+        for coll in ax.collections
+        if isinstance(coll, LineCollection)
+        for (_, y), color in [
+            (seg[0], matplotlib.colors.to_hex(c))
+            for seg, c in zip(coll.get_segments(), coll.get_colors())
+        ]
+    }
+    dots = _dots(ax)
+    c0, c1 = (matplotlib.colors.to_hex(c) for c in ("C0", "C1"))
+    assert {(round(x, 9), color) for x, _, color in dots} == {
+        (0.4, c0),
+        (0.6, c0),
+        (0.3, c1),
+        (0.7, c1),
+    }
+    assert {(round(y, 9), color) for _, y, color in dots} == bar_y
+    legend = ax.get_legend()
+    assert legend.get_texts()[-1].get_text() == r"$\mathrm{Best\ fit}$"
+    handle = legend.legend_handles[-1]
+    assert handle.get_marker() == "o"
+    assert matplotlib.colors.to_hex(handle.get_color()) == matplotlib.colors.to_hex(
+        "grey"
+    )
+
+
+def test_plot_coefficient_bounds_scales_the_best_fit_with_its_row() -> None:
+    """The dot is drawn on the row's scale, so it stays on its bars."""
+    fit = _unit_and_narrow_fit(0.003, best_fit={"OpA": 0.5, "OpZZ": 0.002})
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", r"$10^{2}$ OpZZ"]
+    assert sorted(x for x, _, _ in _dots(ax)) == pytest.approx([0.2, 0.5])
+
+
+def test_plot_coefficient_bounds_counts_a_best_fit_outside_its_bars_in_the_rescaling() -> (
+    None
+):
+    """A best fit 0.05 from zero on a row whose bars reach 0.003: scaled by
+    100, as the bars alone would be, it would land at 5, off the axis the
+    unit row sets; the row is scaled by 10 instead."""
+    fit = _unit_and_narrow_fit(0.003, best_fit={"OpA": 0.5, "OpZZ": 0.05})
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA", r"$10$ OpZZ"]
+    assert sorted(x for x, _, _ in _dots(ax)) == pytest.approx([0.5, 0.5])
+
+
+def test_plot_coefficient_bounds_comparison_leaves_a_gap_without_a_best_fit() -> None:
+    """A fit with no bars on a row puts no dot there either, even when its
+    best_fit_point holds that coefficient."""
+    grid = list(np.linspace(0.0, 1.0, 101))
+    both = _bounds_fit(fit_name="both", best_fit={"OpA": 0.4, "OpZZ": 0.6})
+    only_b = _bounds_fit(
+        samples={"OpB": grid}, fit_name="only_b", best_fit={"OpA": 9.0, "OpB": 0.5}
+    )
+
+    fig = _one_figure(
+        plot_coefficient_bounds_comparison,
+        [both, only_b],
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    dots = _dots(fig.axes[0])
+    assert sorted(x for x, _, _ in dots) == pytest.approx([0.4, 0.5, 0.6])
+
+
+def test_plot_coefficient_bounds_marks_an_individual_fit_best_fit_per_coefficient() -> (
+    None
+):
+    """Each row takes the best fit of its coefficient's own fit, not the
+    fixed value another individual fit stored for it."""
+    fit = Fit(
+        fit_results=FitResultGroup(
+            [
+                FitResult(
+                    free_parameters=[name],
+                    best_fit_point={"OpA": 0.0, "OpZZ": 0.0, name: value},
+                    max_loglikelihood=-1.0,
+                    num_data=10,
+                    samples={name: jnp.linspace(0.0, 1.0, 101)},
+                )
+                for name, value in [("OpA", 0.4), ("OpZZ", 0.6)]
+            ]
+        ),
+        fit_name="my_individual_fit",
+        fit_runcard={"actions_": ["run_individual_analytic_fits"]},
+    )
+
+    fig = _one_figure(
+        plot_coefficient_bounds,
+        fit,
+        latex_label=_plain,
+        bounds_levels=95,
+        show_best_fit=True,
+    )
+
+    ax = fig.axes[0]
+    ticks = dict(zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()))
+    by_row = {
+        label: [x for x, y, _ in _dots(ax) if abs(y - tick) < 0.5]
+        for label, tick in ticks.items()
+    }
+    assert by_row == {"OpA": [pytest.approx(0.4)], "OpZZ": [pytest.approx(0.6)]}
 
 
 def test_plot_coefficient_bounds_comparison_rejects_no_fits() -> None:

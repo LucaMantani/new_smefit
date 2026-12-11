@@ -129,15 +129,6 @@ def _baseline_col(label: str) -> tuple[str, str, str]:
     return (label, _CHI2_PER_POINT, "baseline")
 
 
-_BLANK = ("", "")
-
-
-def _at(table: pd.DataFrame, row: tuple[str, str], column: tuple[str, str]) -> str:
-    """The one cell of ``row``: the blank rows make the index non-unique."""
-    [value] = table[column][[index == row for index in table.index]].tolist()
-    return value
-
-
 def test_comparison_table_is_one_block_per_group_then_the_overall_total() -> None:
     table = _table(
         [{"A": (UNGROUPED, 2, 1.0), "B": ("Top", 2, 1.0)}, {"C": ("Higgs", 1, 1.0)}]
@@ -145,21 +136,12 @@ def test_comparison_table_is_one_block_per_group_then_the_overall_total() -> Non
     assert table.index.tolist() == [
         ("Top", "B"),
         ("Top", _TOTAL),
-        _BLANK,
         ("Higgs", "C"),
         ("Higgs", _TOTAL),
-        _BLANK,
         (UNGROUPED, "A"),
         (UNGROUPED, _TOTAL),
-        _BLANK,
         (_ALL, _TOTAL),
     ]
-
-
-def test_comparison_table_separates_the_blocks_by_a_blank_row() -> None:
-    table = _table([{"A": ("Top", 4, 2.0), "B": ("Higgs", 6, 9.0)}])
-    assert table.index.tolist()[2] == _BLANK
-    assert table.iloc[2].tolist() == [""] * len(table.columns)
 
 
 def test_comparison_table_quotes_each_fit_ndat_and_chi2_per_point() -> None:
@@ -178,12 +160,11 @@ def test_comparison_table_quotes_each_fit_ndat_and_chi2_per_point() -> None:
         _chi2_col("fit1"),
         _baseline_col("fit1"),
     ]
-    rows = table[[index != _BLANK for index in table.index]]
-    assert rows[_ndat_col("fit0")].tolist() == ["4", "6", "10", "10"]
-    assert rows[_ndat_col("fit1")].tolist() == ["4", "6", "10", "10"]
+    assert table[_ndat_col("fit0")].tolist() == ["4", "6", "10", "10"]
+    assert table[_ndat_col("fit1")].tolist() == ["4", "6", "10", "10"]
     # the total is the summed chi2 over the summed points, not a mean of ratios
-    assert rows[_chi2_col("fit0")].tolist() == ["0.500", "1.500", "1.100", "1.100"]
-    assert rows[_chi2_col("fit1")].tolist() == ["1.000"] * 4
+    assert table[_chi2_col("fit0")].tolist() == ["0.500", "1.500", "1.100", "1.100"]
+    assert table[_chi2_col("fit1")].tolist() == ["1.000"] * 4
 
 
 def test_comparison_table_quotes_each_fit_at_its_own_baseline() -> None:
@@ -194,11 +175,11 @@ def test_comparison_table_quotes_each_fit_at_its_own_baseline() -> None:
         ]
     )
 
-    assert _at(table, ("Top", "A"), _baseline_col("fit0")) == "2.000"
-    assert _at(table, ("Top", "B"), _baseline_col("fit1")) == ""
-    assert _at(table, ("Top", _TOTAL), _baseline_col("fit0")) == "2.000"
-    assert _at(table, ("Top", _TOTAL), _baseline_col("fit1")) == "1.000"
-    assert _at(table, (_ALL, _TOTAL), _baseline_col("fit0")) == "2.000"
+    assert table.loc[("Top", "A"), _baseline_col("fit0")] == "2.000"
+    assert table.loc[("Top", "B"), _baseline_col("fit1")] == ""
+    assert table.loc[("Top", _TOTAL), _baseline_col("fit0")] == "2.000"
+    assert table.loc[("Top", _TOTAL), _baseline_col("fit1")] == "1.000"
+    assert table.loc[(_ALL, _TOTAL), _baseline_col("fit0")] == "2.000"
 
 
 def test_comparison_table_hides_the_baseline_when_asked() -> None:
@@ -212,8 +193,6 @@ def test_comparison_table_hides_the_baseline_when_asked() -> None:
         _ndat_col("fit1"),
         _chi2_col("fit1"),
     ]
-    # the blank separator rows follow the columns
-    assert {len(row) for row in table.values.tolist()} == {4}
     shown = _table(fits_rows)
     assert table[_chi2_col("fit0")].tolist() == shown[_chi2_col("fit0")].tolist()
 
@@ -226,20 +205,20 @@ def test_comparison_table_leaves_a_dataset_a_fit_lacks_empty() -> None:
         ]
     )
 
-    assert _at(table, ("Top", "B"), _ndat_col("fit0")) == "2"
-    assert _at(table, ("Top", "B"), _ndat_col("fit1")) == ""
-    assert _at(table, ("Top", "B"), _chi2_col("fit1")) == ""
+    assert table.loc[("Top", "B"), _ndat_col("fit0")] == "2"
+    assert table.loc[("Top", "B"), _ndat_col("fit1")] == ""
+    assert table.loc[("Top", "B"), _chi2_col("fit1")] == ""
     # each fit's total is over the datasets it has
-    assert _at(table, ("Top", _TOTAL), _ndat_col("fit0")) == "6"
-    assert _at(table, ("Top", _TOTAL), _ndat_col("fit1")) == "4"
-    assert _at(table, ("Top", _TOTAL), _chi2_col("fit0")) == "0.667"
-    assert _at(table, ("Top", _TOTAL), _chi2_col("fit1")) == "1.000"
+    assert table.loc[("Top", _TOTAL), _ndat_col("fit0")] == "6"
+    assert table.loc[("Top", _TOTAL), _ndat_col("fit1")] == "4"
+    assert table.loc[("Top", _TOTAL), _chi2_col("fit0")] == "0.667"
+    assert table.loc[("Top", _TOTAL), _chi2_col("fit1")] == "1.000"
 
 
 def test_comparison_table_leaves_the_total_of_a_fit_without_the_group_empty() -> None:
     table = _table([{"A": ("Top", 4, 2.0)}, {"B": ("Higgs", 4, 2.0)}])
-    assert _at(table, ("Top", _TOTAL), _chi2_col("fit1")) == ""
-    assert _at(table, ("Higgs", _TOTAL), _chi2_col("fit0")) == ""
+    assert table.loc[("Top", _TOTAL), _chi2_col("fit1")] == ""
+    assert table.loc[("Higgs", _TOTAL), _chi2_col("fit0")] == ""
 
 
 def test_comparison_table_overall_total_is_over_every_dataset_of_each_fit() -> None:
@@ -250,17 +229,17 @@ def test_comparison_table_overall_total_is_over_every_dataset_of_each_fit() -> N
         ]
     )
     total = (_ALL, _TOTAL)
-    assert _at(table, total, _ndat_col("fit0")) == "10"
-    assert _at(table, total, _ndat_col("fit1")) == "14"
-    assert _at(table, total, _chi2_col("fit0")) == "1.100"
-    assert _at(table, total, _chi2_col("fit1")) == "0.643"
+    assert table.loc[total, _ndat_col("fit0")] == "10"
+    assert table.loc[total, _ndat_col("fit1")] == "14"
+    assert table.loc[total, _chi2_col("fit0")] == "1.100"
+    assert table.loc[total, _chi2_col("fit1")] == "0.643"
 
 
 def test_comparison_table_overall_total_counts_a_dataset_grouped_twice_once() -> None:
     table = _table([{"A": ("Top", 4, 2.0)}, {"A": ("Higgs", 4, 2.0)}])
     assert {("Top", "A"), ("Higgs", "A")} <= set(table.index.tolist())
-    assert _at(table, (_ALL, _TOTAL), _ndat_col("fit0")) == "4"
-    assert _at(table, (_ALL, _TOTAL), _chi2_col("fit0")) == "0.500"
+    assert table.loc[(_ALL, _TOTAL), _ndat_col("fit0")] == "4"
+    assert table.loc[(_ALL, _TOTAL), _chi2_col("fit0")] == "0.500"
 
 
 def test_comparison_table_keeps_rows_named_like_the_totals() -> None:
@@ -268,36 +247,34 @@ def test_comparison_table_keeps_rows_named_like_the_totals() -> None:
     assert table.index.tolist() == [
         ("All", "Total"),
         ("All", _TOTAL),
-        _BLANK,
         ("Top", "B"),
         ("Top", _TOTAL),
-        _BLANK,
         (_ALL, _TOTAL),
     ]
-    assert table[_ndat_col("fit0")].tolist() == ["4", "4", "", "6", "6", "", "10"]
+    assert table[_ndat_col("fit0")].tolist() == ["4", "4", "6", "6", "10"]
 
 
 def test_comparison_table_quotes_each_fit_at_its_own_ndat() -> None:
     table = _table([{"A": ("Top", 4, 2.0)}, {"A": ("Top", 5, 2.0)}])
     for row in [("Top", "A"), ("Top", _TOTAL), (_ALL, _TOTAL)]:
-        assert _at(table, row, _ndat_col("fit0")) == "4"
-        assert _at(table, row, _ndat_col("fit1")) == "5"
-        assert _at(table, row, _chi2_col("fit0")) == "0.500"
-        assert _at(table, row, _chi2_col("fit1")) == "0.400"
+        assert table.loc[row, _ndat_col("fit0")] == "4"
+        assert table.loc[row, _ndat_col("fit1")] == "5"
+        assert table.loc[row, _chi2_col("fit0")] == "0.500"
+        assert table.loc[row, _chi2_col("fit1")] == "0.400"
 
 
 def test_comparison_table_has_no_ratio_for_a_source_without_data_points() -> None:
     table = _table([{"ext": (UNGROUPED, 0, 2.0)}])
-    assert _at(table, (UNGROUPED, "ext"), _ndat_col("fit0")) == "0"
-    assert _at(table, (UNGROUPED, "ext"), _chi2_col("fit0")) == ""
+    assert table.loc[(UNGROUPED, "ext"), _ndat_col("fit0")] == "0"
+    assert table.loc[(UNGROUPED, "ext"), _chi2_col("fit0")] == ""
 
 
 def test_comparison_table_shows_a_nan_chi2_rather_than_dropping_it() -> None:
     table = _table([{"A": ("Top", 4, float("nan")), "B": ("Top", 6, 3.0)}])
-    assert _at(table, ("Top", "A"), _chi2_col("fit0")) == "nan"
-    assert _at(table, ("Top", _TOTAL), _chi2_col("fit0")) == "nan"
-    assert _at(table, (_ALL, _TOTAL), _chi2_col("fit0")) == "nan"
-    assert _at(table, ("Top", "B"), _chi2_col("fit0")) == "0.500"
+    assert table.loc[("Top", "A"), _chi2_col("fit0")] == "nan"
+    assert table.loc[("Top", _TOTAL), _chi2_col("fit0")] == "nan"
+    assert table.loc[(_ALL, _TOTAL), _chi2_col("fit0")] == "nan"
+    assert table.loc[("Top", "B"), _chi2_col("fit0")] == "0.500"
 
 
 def test_comparison_table_rejects_fits_sharing_a_label() -> None:
@@ -325,12 +302,8 @@ def test_groups_table_rows_are_the_totals_of_the_datasets_table() -> None:
     groups = _groups_table(_GROUP_FITS)
     datasets = _table(_GROUP_FITS)
     for group in ["Top", "Higgs", UNGROUPED]:
-        assert groups.loc[group].tolist() == [
-            _at(datasets, (group, _TOTAL), column) for column in datasets.columns
-        ]
-    assert groups.loc[_TOTAL].tolist() == [
-        _at(datasets, (_ALL, _TOTAL), column) for column in datasets.columns
-    ]
+        assert groups.loc[group].tolist() == datasets.loc[(group, _TOTAL)].tolist()
+    assert groups.loc[_TOTAL].tolist() == datasets.loc[(_ALL, _TOTAL)].tolist()
 
 
 def test_groups_table_values() -> None:
@@ -455,18 +428,18 @@ def test_comparison_table_resolves_from_fits_alone_and_uses_each_fit_setup(
 
     expected = per_point(list(_BEST_FIT.values()))
     top = (r"$\mathrm{Top}$", _TOTAL)
-    assert _at(table, top, _chi2_col("G")) == expected
-    assert _at(table, top, _chi2_col("P")) == ""
+    assert table.loc[top, _chi2_col("G")] == expected
+    assert table.loc[top, _chi2_col("P")] == ""
     other = (rf"$\mathrm{{{UNGROUPED}}}$", _TOTAL)
-    assert _at(table, other, _chi2_col("P")) == expected
-    assert _at(table, other, _chi2_col("G")) == ""
-    assert _at(table, (_ALL, _TOTAL), _ndat_col("G")) == str(chi2.num_data)
-    assert _at(table, (_ALL, _TOTAL), _ndat_col("P")) == str(chi2.num_data)
-    assert _at(table, (_ALL, _TOTAL), _chi2_col("G")) == expected
-    assert _at(table, (_ALL, _TOTAL), _chi2_col("P")) == expected
+    assert table.loc[other, _chi2_col("P")] == expected
+    assert table.loc[other, _chi2_col("G")] == ""
+    assert table.loc[(_ALL, _TOTAL), _ndat_col("G")] == str(chi2.num_data)
+    assert table.loc[(_ALL, _TOTAL), _ndat_col("P")] == str(chi2.num_data)
+    assert table.loc[(_ALL, _TOTAL), _chi2_col("G")] == expected
+    assert table.loc[(_ALL, _TOTAL), _chi2_col("P")] == expected
     # each fit at its own baseline
-    assert _at(table, top, _baseline_col("G")) == per_point([0.0, 0.0])
-    assert _at(table, other, _baseline_col("P")) == per_point([0.1, 0.1])
+    assert table.loc[top, _baseline_col("G")] == per_point([0.0, 0.0])
+    assert table.loc[other, _baseline_col("P")] == per_point([0.1, 0.1])
     assert per_point([0.0, 0.0]) != per_point([0.1, 0.1])
 
 
@@ -496,9 +469,5 @@ def test_groups_table_resolves_from_fits_alone(
 
     top, other = r"$\mathrm{Top}$", rf"$\mathrm{{{UNGROUPED}}}$"
     assert groups.index.tolist() == [top, other, _TOTAL]
-    assert groups.loc[top].tolist() == [
-        _at(datasets, (top, _TOTAL), column) for column in datasets.columns
-    ]
-    assert groups.loc[_TOTAL].tolist() == [
-        _at(datasets, (_ALL, _TOTAL), column) for column in datasets.columns
-    ]
+    assert groups.loc[top].tolist() == datasets.loc[(top, _TOTAL)].tolist()
+    assert groups.loc[_TOTAL].tolist() == datasets.loc[(_ALL, _TOTAL)].tolist()

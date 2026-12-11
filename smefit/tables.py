@@ -452,9 +452,6 @@ class _Chi2Comparison:
             ]
         return cells
 
-    def blank(self) -> list[str]:
-        return [""] * (len(self.labels) * (1 + len(self.points)))
-
     def total(self, round_val: int) -> list[str]:
         """The line over every dataset, each counted once however many groups
         list it."""
@@ -513,8 +510,9 @@ def datasets_chi2_comparison_table(
     pd.DataFrame
         Index = (group label, dataset label): a block per group, in order of
         first appearance and ``Other`` last, listing the datasets any fit has
-        in it and ending in a ``Total`` row, blocks separated by a blank row
-        ``("", "")``; then ``(All, Total)`` over every dataset. Columns, for
+        in it and ending in a ``Total`` row; then ``(All, Total)`` over every
+        dataset. The first level carries the grouping: the report and the
+        ``.tex`` draw a block per group, with no separator rows. Columns, for
         each fit: ``(<fit label>, N_dat, "")``, ``(<fit label>, chi2/N_dat,
         best fit)`` and, with ``show_baseline_chi2``, ``(<fit label>,
         chi2/N_dat, baseline)``. Each fit has its own ``N_dat``, since fits may
@@ -542,8 +540,6 @@ def datasets_chi2_comparison_table(
             )
         index.append((latex_label(group), _TOTAL))
         cells.append(comparison.line(in_group, round_val))
-        index.append(("", ""))
-        cells.append(comparison.blank())
     # ...but counts once in the overall total
     index.append((_ALL, _TOTAL))
     cells.append(comparison.total(round_val))

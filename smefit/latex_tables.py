@@ -34,6 +34,67 @@ _PACKAGES = "booktabs,longtable,multirow"
 _CLINE = re.compile(r"\\cline\{(\d+-\d+)\}")
 # The rule after the last row, which ``\bottomrule`` already closes
 _LAST_CLINE = re.compile(r"(?:\\cline\{\d+-\d+\}\n)+(?=\\end\{longtable\})")
+# The characters pdflatex cannot typeset from UTF-8 input, as math commands.
+# Those it can (accented letters, the micro sign, ``±``, ``×``, dashes,
+# quotes, ...) are left as they are.
+_MATH_SYMBOLS = {
+    "−": "-",
+    "≤": r"\leq",
+    "≥": r"\geq",
+    "≠": r"\neq",
+    "≈": r"\approx",
+    "∼": r"\sim",
+    "∝": r"\propto",
+    "∞": r"\infty",
+    "↔": r"\leftrightarrow",
+    "√": r"\surd",
+    "∑": r"\sum",
+    "∫": r"\int",
+    "∂": r"\partial",
+    "∈": r"\in",
+    "ℓ": r"\ell",
+    "ħ": r"\hbar",
+    # Greek letters; omicron looks like a Latin o
+    "α": r"\alpha",
+    "β": r"\beta",
+    "γ": r"\gamma",
+    "δ": r"\delta",
+    "ε": r"\varepsilon",
+    "ζ": r"\zeta",
+    "η": r"\eta",
+    "θ": r"\theta",
+    "ι": r"\iota",
+    "κ": r"\kappa",
+    "λ": r"\lambda",
+    "μ": r"\mu",
+    "ν": r"\nu",
+    "ξ": r"\xi",
+    "ο": "o",
+    "π": r"\pi",
+    "ρ": r"\rho",
+    "σ": r"\sigma",
+    "τ": r"\tau",
+    "υ": r"\upsilon",
+    "φ": r"\varphi",
+    "χ": r"\chi",
+    "ψ": r"\psi",
+    "ω": r"\omega",
+    "Γ": r"\Gamma",
+    "Δ": r"\Delta",
+    "Θ": r"\Theta",
+    "Λ": r"\Lambda",
+    "Ξ": r"\Xi",
+    "Π": r"\Pi",
+    "Σ": r"\Sigma",
+    "Υ": r"\Upsilon",
+    "Φ": r"\Phi",
+    "Ψ": r"\Psi",
+    "Ω": r"\Omega",
+}
+# \ensuremath: the same command in text and between ``$...$``
+_UNICODE_TO_LATEX = str.maketrans(
+    {char: rf"\ensuremath{{{command}}}" for char, command in _MATH_SYMBOLS.items()}
+)
 
 
 def _cell(value: Any) -> str:
@@ -51,7 +112,8 @@ def dataframe_to_tex(table: pd.DataFrame) -> str:
     ``$...$``, so a label already written in LaTeX math stays as it is. A
     MultiIndex is drawn as groups: the label of a group spans its rows and a
     rule separates two groups, and the label over several columns is centred
-    across them.
+    across them. The characters pdflatex cannot read from UTF-8, such as Greek
+    letters or ``−`` (U+2212), become the matching math commands.
 
     The output is the bare environment, without a caption or a label, so that
     it can be ``\input`` anywhere a ``longtable`` fits; its first line names
@@ -81,6 +143,7 @@ def dataframe_to_tex(table: pd.DataFrame) -> str:
     )
     if grouped:
         tex = _CLINE.sub(r"\\cmidrule{\1}", _LAST_CLINE.sub("", tex))
+    tex = tex.translate(_UNICODE_TO_LATEX)
     return f"% Needs \\usepackage{{{_PACKAGES}}}.\n{tex}"
 
 

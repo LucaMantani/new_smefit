@@ -13,7 +13,12 @@ from reportengine.floatformatting import format_number
 from reportengine.table import Table, savetable
 
 from smefit.latex_preview import compile_preview, preview_tex
-from smefit.latex_tables import _save_table_and_tex, dataframe_to_tex, table
+from smefit.latex_tables import (
+    _MATH_SYMBOLS,
+    _save_table_and_tex,
+    dataframe_to_tex,
+    table,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,6 +87,47 @@ def test_rules_are_booktabs() -> None:
     for rule in (r"\toprule", r"\midrule", r"\bottomrule"):
         assert rule in tex
     assert r"\hline" not in tex
+
+
+# --------------------------------------------------------------------------- #
+# dataframe_to_tex: characters pdflatex cannot read
+# --------------------------------------------------------------------------- #
+
+# What pdflatex rejects but the table must still compile with, and some it reads
+_UNREADABLE = "".join(_MATH_SYMBOLS)
+_READABLE = "é ü ± × µ ° – — ’ → €"
+
+
+@pytest.mark.parametrize(
+    ("text", "tex"),
+    [
+        ("W− angle", r"W\ensuremath{-} angle"),
+        ("$μ ≤ 1$", r"$\ensuremath{\mu} \ensuremath{\leq} 1$"),
+        ("Γ_Z", r"\ensuremath{\Gamma}\_Z"),
+    ],
+)
+def test_characters_pdflatex_cannot_read_become_math_commands(
+    text: str, tex: str
+) -> None:
+    columns = pd.MultiIndex.from_tuples([(text, text)])
+    frame = pd.DataFrame([[text]], index=[text], columns=columns)
+
+    rows = dataframe_to_tex(frame).splitlines()
+
+    assert rf" & {tex} \\" in rows
+    assert rf"{tex} & {tex} \\" in rows
+
+
+def test_every_character_pdflatex_cannot_read_is_replaced() -> None:
+    tex = dataframe_to_tex(pd.DataFrame({"a": [_UNREADABLE]}, index=["x"]))
+
+    assert not set(_UNREADABLE) & set(tex)
+
+
+def test_characters_pdflatex_reads_are_left_as_they_are() -> None:
+    tex = dataframe_to_tex(pd.DataFrame({"a": [_READABLE]}, index=["x"]))
+
+    assert _rows(tex) == [rf"x & {_READABLE} \\"]
 
 
 # --------------------------------------------------------------------------- #
@@ -166,6 +212,7 @@ def test_a_table_mixing_everything_compiles(tmp_path: Path) -> None:
             ("Top & co", r"$\mathrm{ATLAS\_tt}$"),
             ("Top & co", "Total"),
             ("run #2", "fit_1 at 95%"),
+            ("$μ$ and Ω", _UNREADABLE),
             ("All", "Total"),
         ]
     )
@@ -173,7 +220,13 @@ def test_a_table_mixing_everything_compiles(tmp_path: Path) -> None:
         [("fit_1", _MATH), ("fit_1", "cost $5"), ("fit 2", "best fit")]
     )
     frame = pd.DataFrame(
-        [[1, 0.5, np.nan], [2, np.nan, 1e-7], [3, 1.5, "[-1, 2]"], [6, 2.0, 0.1]],
+        [
+            [1, 0.5, np.nan],
+            [2, np.nan, 1e-7],
+            [3, 1.5, "[-1, 2]"],
+            [4, 0.25, _READABLE],
+            [6, 2.0, 0.1],
+        ],
         index=index,
         columns=columns,
     )

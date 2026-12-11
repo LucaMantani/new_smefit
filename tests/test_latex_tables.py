@@ -1,9 +1,11 @@
 """Unit tests for smefit.latex_tables: the LaTeX written beside each report
-table, and the decorator that writes it."""
+table, the decorator that writes it, and its copy button in the report."""
 
 from __future__ import annotations
 
 import shutil
+import subprocess
+from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -14,7 +16,9 @@ from reportengine.table import Table, savetable
 
 from smefit.latex_preview import compile_preview, preview_tex
 from smefit.latex_tables import (
+    _COPY_LABEL,
     _MATH_SYMBOLS,
+    TexTable,
     _save_table_and_tex,
     dataframe_to_tex,
     table,
@@ -257,6 +261,7 @@ def test_the_final_action_writes_the_csv_and_the_tex_beside_it(
     assert path.read_bytes() == reference.read_bytes()
     assert (tmp_path / "chi2_table.tex").read_text() == dataframe_to_tex(frame)
     # the report renders the returned Table and links to its path
+    assert isinstance(result, TexTable)
     assert isinstance(result, Table)
     assert result.path == path
     pd.testing.assert_frame_equal(pd.DataFrame(result), frame)
@@ -273,3 +278,109 @@ def test_the_decorator_is_reportengines_with_the_tex_final_action() -> None:
     # reportengine's own parts stay: the CSV path and the highlight
     assert decorated.prepare.__name__ == "prepare_path"
     assert decorated.highlight == "table"
+
+
+# --------------------------------------------------------------------------- #
+# TexTable: the copy button in the report
+# --------------------------------------------------------------------------- #
+
+
+class _Controls(HTMLParser):
+    """The ``tex-table`` blocks of a page and their buttons by label,
+    attributes decoded."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.blocks: list[dict[str, str | None]] = []
+        self.buttons: list[dict[str, str]] = []
+        self._label: list[str] | None = None
+        self._onclick = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "div" and attributes.get("class") == "tex-table":
+            self.blocks.append(attributes)
+        if tag == "button":
+            self._label, self._onclick = [], attributes.get("onclick") or ""
+
+    def handle_data(self, data: str) -> None:
+        if self._label is not None:
+            self._label.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "button" and self._label is not None:
+            # pandoc may wrap a label over two lines
+            label = " ".join("".join(self._label).split())
+            self.buttons.append({"label": label, "onclick": self._onclick})
+            self._label = None
+
+
+def _controls(page: str) -> _Controls:
+    parser = _Controls()
+    parser.feed(page)
+    return parser
+
+
+def _awkward() -> pd.DataFrame:
+    """A table whose LaTeX holds what HTML or markdown would misread: tags,
+    quotes, ampersands, emphasis, backticks, a lone ``$`` and Unicode."""
+    index = pd.MultiIndex.from_tuples(
+        [("G_1", r"$\mathrm{A\_x}$"), ("G_1", "Total"), ("B & C", "*x* _y_")]
+    )
+    return pd.DataFrame(
+        {"chi2 [%]": [1.0, np.nan, 0.5], "note": ["<b>", 'it\'s "x"', "`a` $5 μ−1"]},
+        index=index,
+    )
+
+
+def _report_table(tmp_path: Path) -> TexTable:
+    """The table as the report gets it, written under ``tables/`` as a run
+    writes it."""
+    (tmp_path / "tables").mkdir()
+    return _save_table_and_tex(_awkward(), tmp_path / "tables" / "chi2.csv")
+
+
+def _assert_controls_of_chi2(page: str, tmp_path: Path) -> None:
+    """One block holding the ``.tex``, with the copy button."""
+    controls = _controls(page)
+    [block] = controls.blocks
+    assert block["data-tex"] == (tmp_path / "tables" / "chi2.tex").read_text()
+    [copy] = controls.buttons
+    assert copy["label"] == _COPY_LABEL
+    assert "navigator.clipboard" in copy["onclick"]
+
+
+def test_the_report_shows_the_table_then_a_copy_button(
+    tmp_path: Path,
+) -> None:
+    result = _report_table(tmp_path)
+
+    markdown = result.as_markdown
+
+    assert markdown.startswith(Table.as_markdown.fget(result))
+    _assert_controls_of_chi2(markdown, tmp_path)
+    assert "<a " not in markdown
+
+
+def test_the_controls_are_one_line_so_pandoc_keeps_them_raw(tmp_path: Path) -> None:
+    markdown = _report_table(tmp_path).as_markdown
+
+    [controls] = [line for line in markdown.splitlines() if "<button" in line]
+    assert controls.startswith('<div class="tex-table"')
+    assert controls.endswith("</div>")
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="needs pandoc")
+def test_pandoc_passes_the_latex_to_the_button_unchanged(tmp_path: Path) -> None:
+    """The conversion reportengine's ``report`` runs, on the table's markdown."""
+    result = _report_table(tmp_path)
+    (tmp_path / "index.md").write_text(f"Title\n=====\n{result.as_markdown}\nafter\n")
+
+    subprocess.run(
+        ["pandoc", "index.md", "-o", "index.html", "-s", "--toc"]
+        + ["-f", "markdown+raw_html", "--to", "html5"],
+        check=True,
+        cwd=tmp_path,
+    )
+
+    _assert_controls_of_chi2((tmp_path / "index.html").read_text(), tmp_path)

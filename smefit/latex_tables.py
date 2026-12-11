@@ -5,7 +5,8 @@ Writes a report table as LaTeX, beside the CSV reportengine writes for it.
 
 :func:`table` is the decorator of the providers of :mod:`smefit.tables`: it is
 reportengine's, whose final action also writes ``<name>.tex`` next to
-``<name>.csv``. :func:`dataframe_to_tex` is what goes in that file.
+``<name>.csv``. :func:`dataframe_to_tex` is what goes in that file. In the
+HTML report, a button copying that file to the clipboard follows the table.
 
 A helper module, not a reportengine provider: it is not registered in
 ``smefit_providers``.
@@ -13,6 +14,7 @@ A helper module, not a reportengine provider: it is not registered in
 
 from __future__ import annotations
 
+import html
 import pathlib
 import re
 from typing import TYPE_CHECKING, Any
@@ -20,13 +22,11 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 from reportengine.floatformatting import format_number
-from reportengine.table import savetable
+from reportengine.table import Table, savetable
 from reportengine.table import table as csv_table
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from reportengine.table import Table
 
 # The packages a table needs, named in a comment on its first line
 _PACKAGES = "booktabs,longtable,multirow"
@@ -147,12 +147,52 @@ def dataframe_to_tex(table: pd.DataFrame) -> str:
     return f"% Needs \\usepackage{{{_PACKAGES}}}.\n{tex}"
 
 
-def _save_table_and_tex(df: pd.DataFrame, path: pathlib.Path) -> Table:
+_COPY_LABEL = "Copy LaTeX"
+# The copy button's onclick: the clipboard API, or where a page opened from a
+# file is refused it, the copy command on a scratch textarea
+_COPY_SCRIPT = (
+    "const b = this, t = b.parentElement.dataset.tex;"
+    " const done = () => {"
+    " b.textContent = 'Copied';"
+    f" setTimeout(() => b.textContent = '{_COPY_LABEL}', 1500); }};"
+    " const fallback = () => {"
+    " const a = document.createElement('textarea');"
+    " a.value = t; document.body.appendChild(a); a.select();"
+    " document.execCommand('copy'); a.remove(); done(); };"
+    " if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, fallback);"
+    " else fallback();"
+)
+
+
+def _attribute(value: str) -> str:
+    """*value* as an HTML attribute value on one line: pandoc reads a raw HTML
+    tag as it is only when the tag does not span a blank line."""
+    return html.escape(value, quote=True).replace("\n", "&#10;")
+
+
+class TexTable(Table):
+    """reportengine's ``Table``, followed in the report by a button copying
+    its ``.tex`` to the clipboard."""
+
+    @property
+    def as_markdown(self) -> str:
+        tex_path = pathlib.Path(self.path).with_suffix(".tex")
+        controls = (
+            f'<div class="tex-table" data-tex="{_attribute(tex_path.read_text())}">'
+            f'<button type="button" onclick="{_attribute(_COPY_SCRIPT)}">'
+            f"{_COPY_LABEL}</button>"
+            "</div>"
+        )
+        return f"{super().as_markdown}\n{controls}\n"
+
+
+def _save_table_and_tex(df: pd.DataFrame, path: pathlib.Path) -> TexTable:
     """reportengine's final action for a table, then ``path`` with the
-    ``.tex`` suffix: :func:`dataframe_to_tex` of the same table."""
+    ``.tex`` suffix: :func:`dataframe_to_tex` of the same table. The report
+    renders the returned :class:`TexTable`."""
     result = savetable(df, path)
     pathlib.Path(path).with_suffix(".tex").write_text(dataframe_to_tex(df))
-    return result
+    return TexTable.fromdf(result, path=result.path)
 
 
 def table(f: Callable[..., pd.DataFrame]) -> Callable[..., pd.DataFrame]:

@@ -338,6 +338,28 @@ def test_group_write_round_trips_through_from_payload(tmp_path):
     assert recovered.results[0].best_fit_point["OpA"] == pytest.approx(1.0)
 
 
+def test_group_write_merges_prior_specs(tmp_path):
+    """Each fit's prior is collected into one map, and handed back to its own
+    coefficient when the group is read again."""
+    prior_a = {"dist": "uniform", "low": -2.0, "high": 2.0}
+    prior_b = {"dist": "normal", "mean": 0.0, "std": 1.0}
+    r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[1.0])
+    r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[2.0])
+    r1.prior_specs = {"OpA": prior_a}
+    r2.prior_specs = {"OpB": prior_b}
+    FitResultGroup([r1, r2]).write(tmp_path)
+
+    with (tmp_path / "fit_results.json").open() as f:
+        payload = json.load(f)
+    assert payload["prior_specs"] == {"OpA": prior_a, "OpB": prior_b}
+
+    recovered = FitResultGroup.from_payload(payload)
+    assert [r.prior_specs for r in recovered.results] == [
+        {"OpA": prior_a},
+        {"OpB": prior_b},
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Fit: the FitResult of a fit on disk, plus the metadata describing it
 # ---------------------------------------------------------------------------

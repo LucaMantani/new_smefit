@@ -9,7 +9,7 @@
 ```
 conda create -n new_smefit
 conda activate new_smefit
-conda install python
+conda install python=3.14
 conda install pre-commit
 conda install pandoc
 pip install -e .

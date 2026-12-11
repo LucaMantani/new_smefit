@@ -105,6 +105,36 @@ def test_std_with_samples():
 
 
 # ---------------------------------------------------------------------------
+# posterior_array
+# ---------------------------------------------------------------------------
+
+
+def test_posterior_array_has_a_row_per_sample_and_a_column_per_name():
+    samples = {
+        "OpA": jnp.array([0.0, 1.0, 2.0]),
+        "OpB": jnp.array([5.0, 6.0, 7.0]),
+    }
+    fr = _make_result(free=["OpB", "OpA"], samples=samples)
+
+    np.testing.assert_array_equal(
+        fr.posterior_array(), [[5.0, 0.0], [6.0, 1.0], [7.0, 2.0]]
+    )
+    np.testing.assert_array_equal(fr.posterior_array(["OpA"]), [[0.0], [1.0], [2.0]])
+
+
+def test_posterior_array_no_samples():
+    fr = _make_result(samples=None)
+    with pytest.raises(ValueError, match="no posterior samples"):
+        fr.posterior_array()
+
+
+def test_posterior_array_names_the_missing_coefficients():
+    fr = _make_result(free=["OpA"], samples={"OpA": jnp.array([0.0, 1.0])})
+    with pytest.raises(ValueError, match=r"posterior samples for \['OpZ'\]"):
+        fr.posterior_array(["OpA", "OpZ"])
+
+
+# ---------------------------------------------------------------------------
 # correlations property
 # ---------------------------------------------------------------------------
 
@@ -251,7 +281,7 @@ def test_from_json_names_an_unparsable_file(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# FitResultGroup.write_summary
+# FitResultGroup.write
 # ---------------------------------------------------------------------------
 
 
@@ -268,13 +298,13 @@ def _make_individual_result(
     )
 
 
-def test_write_summary_no_overwrite(tmp_path):
+def test_group_write_no_overwrite(tmp_path):
     """Each coefficient's best_fit and std must come from its own fit, not be
     overwritten by later fits."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
     r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2])
     group = FitResultGroup([r1, r2])
-    group.write_summary(tmp_path)
+    group.write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -291,7 +321,7 @@ def test_write_summary_no_overwrite(tmp_path):
     assert payload["samples"]["OpB"] == pytest.approx([1.8, 2.0, 2.2])
 
 
-def test_write_summary_metadata(tmp_path):
+def test_group_write_metadata(tmp_path):
     """Summary JSON has correct aggregated metadata."""
     r1 = _make_individual_result(
         "OpA", best_val=1.0, samples_vals=[1.0], max_loglikelihood=-3.0, num_data=10
@@ -300,7 +330,7 @@ def test_write_summary_metadata(tmp_path):
         "OpB", best_val=2.0, samples_vals=[2.0], max_loglikelihood=-7.0, num_data=10
     )
     group = FitResultGroup([r1, r2])
-    group.write_summary(tmp_path)
+    group.write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -310,9 +340,15 @@ def test_write_summary_metadata(tmp_path):
     assert payload["num_data"] == 10
     assert payload["chi2"]["OpA"] == pytest.approx(6.0)
     assert payload["chi2"]["OpB"] == pytest.approx(14.0)
+    # each fit's own information criteria, as its single-fit payload records them
+    for name, result in (("OpA", r1), ("OpB", r2)):
+        assert payload["ndof"][name] == 9
+        assert payload["bic"][name] == pytest.approx(result.bic)
+        assert payload["aic"][name] == pytest.approx(result.aic)
+    assert payload["aic"]["OpA"] == pytest.approx(2 * 1 + 6.0)
 
 
-def test_write_summary_round_trips_through_from_payload(tmp_path):
+def test_group_write_round_trips_through_from_payload(tmp_path):
     """The group reads back the schema it writes, without going through Fit."""
     r1 = _make_individual_result(
         "OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2], max_loglikelihood=-3.0
@@ -320,7 +356,7 @@ def test_write_summary_round_trips_through_from_payload(tmp_path):
     r2 = _make_individual_result(
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     with (tmp_path / "fit_results.json").open() as f:
         payload = json.load(f)
@@ -330,6 +366,28 @@ def test_write_summary_round_trips_through_from_payload(tmp_path):
     assert [r.free_parameters[0] for r in recovered.results] == ["OpA", "OpB"]
     assert [r.chi2_val for r in recovered.results] == pytest.approx([6.0, 14.0])
     assert recovered.results[0].best_fit_point["OpA"] == pytest.approx(1.0)
+
+
+def test_group_write_merges_prior_specs(tmp_path):
+    """Each fit's prior is collected into one map, and handed back to its own
+    coefficient when the group is read again."""
+    prior_a = {"dist": "uniform", "low": -2.0, "high": 2.0}
+    prior_b = {"dist": "normal", "mean": 0.0, "std": 1.0}
+    r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[1.0])
+    r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[2.0])
+    r1.prior_specs = {"OpA": prior_a}
+    r2.prior_specs = {"OpB": prior_b}
+    FitResultGroup([r1, r2]).write(tmp_path)
+
+    with (tmp_path / "fit_results.json").open() as f:
+        payload = json.load(f)
+    assert payload["prior_specs"] == {"OpA": prior_a, "OpB": prior_b}
+
+    recovered = FitResultGroup.from_payload(payload)
+    assert [r.prior_specs for r in recovered.results] == [
+        {"OpA": prior_a},
+        {"OpB": prior_b},
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -407,11 +465,11 @@ def test_contours_are_given_by_the_caller_not_the_fit_directory(tmp_path):
     assert Fit.from_folder(out, contours="gaussian").contours == "gaussian"
 
 
-def _write_summary(path):
+def _write_group(path):
     """The ``fit_results.json`` a ``run_individual_*_fits`` run leaves behind."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
     r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2])
-    FitResultGroup([r1, r2]).write_summary(path)
+    FitResultGroup([r1, r2]).write(path)
     return path
 
 
@@ -422,7 +480,7 @@ def _write_payload_of(action, path):
     that is not about that must write the payload its action implies.
     """
     if action.startswith("run_individual_"):
-        return _write_summary(path)
+        return _write_group(path)
     _make_written_result().write(path)
     return path
 
@@ -785,7 +843,7 @@ def test_fit_type_is_unset_when_no_fit_action_ran(tmp_path, caplog):
 
 def test_individual_fit_comes_from_the_runcard_action(tmp_path):
     out = _write_runcard(tmp_path / "my_fit", action="run_individual_ultranest_fits")
-    _write_summary(out)
+    _write_group(out)
 
     assert Fit.from_folder(out).individual_fit is True
 
@@ -846,7 +904,7 @@ def test_fit_from_folder_on_an_individual_fit_summary(tmp_path):
     r2 = _make_individual_result(
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     recovered = Fit.from_folder(tmp_path)
 
@@ -870,7 +928,7 @@ def test_an_individual_fit_keeps_every_coefficient_its_own_numbers(tmp_path):
         "OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2], max_loglikelihood=-7.0
     )
     r2.logz = -9.0
-    FitResultGroup([r1, r2]).write_summary(tmp_path)
+    FitResultGroup([r1, r2]).write(tmp_path)
 
     first, second = Fit.from_folder(tmp_path).fit_results.results
 
@@ -891,7 +949,7 @@ def test_a_summary_payload_under_a_joint_action_is_rejected(tmp_path):
     shape is never what decides — it is only checked against the action.
     """
     _write_runcard(tmp_path, action="run_analytic_fit")
-    _write_summary(tmp_path)
+    _write_group(tmp_path)
 
     with pytest.raises(ValueError, match="inconsistent"):
         Fit.from_folder(tmp_path)

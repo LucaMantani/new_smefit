@@ -96,8 +96,8 @@ def test_individual_schema_table_matches_what_is_written(tmp_path):
 
     _assert_documents(
         _documented_fields(INDIVIDUAL_HEADING),
-        set(_written_payload(FitResultGroup([result]), tmp_path, "write_summary")),
-        "FitResultGroup.write_summary",
+        set(_written_payload(FitResultGroup([result]), tmp_path, "write")),
+        "FitResultGroup.write",
     )
 
 

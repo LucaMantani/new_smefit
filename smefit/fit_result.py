@@ -10,8 +10,8 @@ Three classes live here:
   This is what the fitting routines return and write.
 - :class:`FitResultGroup`, the outcome of fitting each coefficient on its own:
   one :class:`FitResult` per coefficient, each a genuine single-parameter fit
-  with its own likelihood and evidence. It writes those results to their
-  subdirectories and aggregates them into the summary ``fit_results.json``.
+  with its own likelihood and evidence. It writes them aggregated into a
+  single summary ``fit_results.json``.
 - :class:`Fit`, a fit that already exists on disk: the result it produced —
   a :class:`FitResult`, or a :class:`FitResultGroup` when it was run one
   coefficient at a time — held as an attribute, plus the metadata describing
@@ -285,6 +285,35 @@ class FitResult:
             return {}
         return {name: float(jnp.std(vals)) for name, vals in self.samples.items()}
 
+    def posterior_array(self, names: Optional[List[str]] = None) -> jnp.ndarray:
+        """The posterior samples of *names* as one array, a column each.
+
+        Parameters
+        ----------
+        names : list[str], optional
+            Coefficients to gather; defaults to :attr:`free_parameters`. Order
+            them as the consumer expects, e.g. a runcard's
+            ``coefficients.free_names`` for its ``forward_map``.
+
+        Returns
+        -------
+        jnp.ndarray, shape (n_samples, len(names))
+            One row per posterior sample, so a row is a point in coefficient
+            space.
+
+        Raises
+        ------
+        ValueError
+            If the fit stored no posterior samples, or none for any of *names*.
+        """
+        if self.samples is None:
+            raise ValueError("This fit stored no posterior samples.")
+        names = self.free_parameters if names is None else names
+        missing = [name for name in names if name not in self.samples]
+        if missing:
+            raise ValueError(f"This fit has no posterior samples for {missing}.")
+        return jnp.stack([jnp.asarray(self.samples[name]) for name in names], axis=1)
+
     @property
     def correlations(self) -> pd.DataFrame:
         """Pearson correlations of the posterior samples, as a square frame.
@@ -297,12 +326,7 @@ class FitResult:
         and gets a row and a column of ``nan`` rather than an error — a fit that
         left one parameter unexplored is still worth looking at.
         """
-        if self.samples is None:
-            raise ValueError(
-                "This fit stored no posterior samples, so it has no "
-                "correlations to report."
-            )
-        posterior = jnp.stack([self.samples[name] for name in self.free_parameters])
+        posterior = self.posterior_array().T
         return pd.DataFrame(
             # A single free parameter correlates only with itself, and corrcoef
             # returns that as a scalar rather than as the 1x1 matrix it is.
@@ -506,15 +530,7 @@ class FitResultGroup:
         console.print(table)
         console.rule(style="dim")
 
-    def write_results(self, output_path: str | pathlib.Path) -> None:
-        """Write each FitResult to its own subdirectory and a combined summary."""
-        base = pathlib.Path(output_path) / "individual_fits"
-        for result in self.results:
-            name = result.free_parameters[0]
-            result.write(base / name)
-        self.write_summary(output_path)
-
-    def write_summary(self, output_path: str | pathlib.Path) -> None:
+    def write(self, output_path: str | pathlib.Path) -> None:
         """Write a combined fit_results.json aggregating all individual fits."""
         output_path = pathlib.Path(output_path)
         output_path.mkdir(parents=True, exist_ok=True)
@@ -527,6 +543,9 @@ class FitResultGroup:
         merged_samples: Dict[str, list] = {}
         chi2_per_coeff: Dict[str, float] = {}
         chi2_ndof_per_coeff: Dict[str, float] = {}
+        ndof_per_coeff: Dict[str, int] = {}
+        bic_per_coeff: Dict[str, float] = {}
+        aic_per_coeff: Dict[str, float] = {}
         logz_per_coeff: Dict[str, Optional[float]] = {}
         prior_specs: Dict = {}
 
@@ -536,6 +555,9 @@ class FitResultGroup:
             merged_std[name] = result.std.get(name, float("nan"))
             chi2_per_coeff[name] = result.chi2_val
             chi2_ndof_per_coeff[name] = result.chi2_ndof
+            ndof_per_coeff[name] = result.ndof
+            bic_per_coeff[name] = result.bic
+            aic_per_coeff[name] = result.aic
             logz_per_coeff[name] = result.logz
             if result.samples is not None and name in result.samples:
                 vals = result.samples[name]
@@ -553,6 +575,9 @@ class FitResultGroup:
             "std": merged_std,
             "chi2": chi2_per_coeff,
             "chi2_ndof": chi2_ndof_per_coeff,
+            "ndof": ndof_per_coeff,
+            "bic": bic_per_coeff,
+            "aic": aic_per_coeff,
             "logz": logz_per_coeff,
             "samples": merged_samples if merged_samples else None,
             "prior_specs": prior_specs if prior_specs else None,
@@ -569,11 +594,11 @@ class FitResultGroup:
     def from_payload(cls, d: Mapping) -> "FitResultGroup":
         """Rebuild the group a summary payload was aggregated from.
 
-        The counterpart of :meth:`write_summary`, and the reader of the schema
+        The counterpart of :meth:`write`, and the reader of the schema
         that method owns — so the two stay side by side, as
         :meth:`FitResult.write` and :meth:`FitResult.from_payload` do.
 
-        :meth:`write_summary` records per coefficient everything a
+        :meth:`write` records per coefficient everything a
         :class:`FitResult` needs, so each coefficient's slice of the summary is
         itself a single-fit payload and is read back through
         :meth:`FitResult.from_payload` — the one place that knows that schema.

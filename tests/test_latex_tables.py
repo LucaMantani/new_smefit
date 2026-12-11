@@ -1,4 +1,5 @@
-"""Unit tests for smefit.latex_tables: the LaTeX of a report table."""
+"""Unit tests for smefit.latex_tables: the LaTeX written beside each report
+table, and the decorator that writes it."""
 
 from __future__ import annotations
 
@@ -9,9 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from reportengine.floatformatting import format_number
+from reportengine.table import Table, savetable
 
 from smefit.latex_preview import compile_preview, preview_tex
-from smefit.latex_tables import dataframe_to_tex
+from smefit.latex_tables import _save_table_and_tex, dataframe_to_tex, table
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -182,3 +184,39 @@ def test_a_table_mixing_everything_compiles(tmp_path: Path) -> None:
 
     assert (tmp_path / "preview.pdf").exists()
     assert not (tmp_path / "preview.log").exists()
+
+
+# --------------------------------------------------------------------------- #
+# table
+# --------------------------------------------------------------------------- #
+
+
+def test_the_final_action_writes_the_csv_and_the_tex_beside_it(
+    tmp_path: Path,
+) -> None:
+    frame = _grouped()
+    path = tmp_path / "chi2_table.csv"
+    reference = tmp_path / "reference.csv"
+
+    result = _save_table_and_tex(frame, path)
+    savetable(frame, reference)
+
+    assert path.read_bytes() == reference.read_bytes()
+    assert (tmp_path / "chi2_table.tex").read_text() == dataframe_to_tex(frame)
+    # the report renders the returned Table and links to its path
+    assert isinstance(result, Table)
+    assert result.path == path
+    pd.testing.assert_frame_equal(pd.DataFrame(result), frame)
+
+
+def test_the_decorator_is_reportengines_with_the_tex_final_action() -> None:
+    def provider() -> pd.DataFrame:
+        return pd.DataFrame()
+
+    decorated = table(provider)
+
+    assert decorated is provider
+    assert decorated.final_action is _save_table_and_tex
+    # reportengine's own parts stay: the CSV path and the highlight
+    assert decorated.prepare.__name__ == "prepare_path"
+    assert decorated.highlight == "table"

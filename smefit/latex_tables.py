@@ -1,7 +1,11 @@
 """
 smefit.latex_tables.py
 
-Writes a report table as LaTeX: :func:`dataframe_to_tex`.
+Writes a report table as LaTeX, beside the CSV reportengine writes for it.
+
+:func:`table` is the decorator of the providers of :mod:`smefit.tables`: it is
+reportengine's, whose final action also writes ``<name>.tex`` next to
+``<name>.csv``. :func:`dataframe_to_tex` is what goes in that file.
 
 A helper module, not a reportengine provider: it is not registered in
 ``smefit_providers``.
@@ -9,12 +13,20 @@ A helper module, not a reportengine provider: it is not registered in
 
 from __future__ import annotations
 
+import pathlib
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 from reportengine.floatformatting import format_number
+from reportengine.table import savetable
+from reportengine.table import table as csv_table
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from reportengine.table import Table
 
 # The packages a table needs, named in a comment on its first line
 _PACKAGES = "booktabs,longtable,multirow"
@@ -70,3 +82,19 @@ def dataframe_to_tex(table: pd.DataFrame) -> str:
     if grouped:
         tex = _CLINE.sub(r"\\cmidrule{\1}", _LAST_CLINE.sub("", tex))
     return f"% Needs \\usepackage{{{_PACKAGES}}}.\n{tex}"
+
+
+def _save_table_and_tex(df: pd.DataFrame, path: pathlib.Path) -> Table:
+    """reportengine's final action for a table, then ``path`` with the
+    ``.tex`` suffix: :func:`dataframe_to_tex` of the same table."""
+    result = savetable(df, path)
+    pathlib.Path(path).with_suffix(".tex").write_text(dataframe_to_tex(df))
+    return result
+
+
+def table(f: Callable[..., pd.DataFrame]) -> Callable[..., pd.DataFrame]:
+    """Make *f* a report table: reportengine's ``table``, which saves it as a
+    CSV in ``tables/``, and :func:`dataframe_to_tex` of it beside the CSV."""
+    f = csv_table(f)
+    f.final_action = _save_table_and_tex  # type: ignore[attr-defined]
+    return f

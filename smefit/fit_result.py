@@ -10,8 +10,8 @@ Three classes live here:
   This is what the fitting routines return and write.
 - :class:`FitResultGroup`, the outcome of fitting each coefficient on its own:
   one :class:`FitResult` per coefficient, each a genuine single-parameter fit
-  with its own likelihood and evidence. It writes those results to their
-  subdirectories and aggregates them into the summary ``fit_results.json``.
+  with its own likelihood and evidence. It writes them aggregated into a
+  single summary ``fit_results.json``.
 - :class:`Fit`, a fit that already exists on disk: the result it produced —
   a :class:`FitResult`, or a :class:`FitResultGroup` when it was run one
   coefficient at a time — held as an attribute, plus the metadata describing

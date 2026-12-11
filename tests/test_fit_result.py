@@ -268,7 +268,7 @@ def _make_individual_result(
     )
 
 
-def test_write_summary_no_overwrite(tmp_path):
+def test_group_write_no_overwrite(tmp_path):
     """Each coefficient's best_fit and std must come from its own fit, not be
     overwritten by later fits."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
@@ -291,7 +291,7 @@ def test_write_summary_no_overwrite(tmp_path):
     assert payload["samples"]["OpB"] == pytest.approx([1.8, 2.0, 2.2])
 
 
-def test_write_summary_metadata(tmp_path):
+def test_group_write_metadata(tmp_path):
     """Summary JSON has correct aggregated metadata."""
     r1 = _make_individual_result(
         "OpA", best_val=1.0, samples_vals=[1.0], max_loglikelihood=-3.0, num_data=10
@@ -318,7 +318,7 @@ def test_write_summary_metadata(tmp_path):
     assert payload["aic"]["OpA"] == pytest.approx(2 * 1 + 6.0)
 
 
-def test_write_summary_round_trips_through_from_payload(tmp_path):
+def test_group_write_round_trips_through_from_payload(tmp_path):
     """The group reads back the schema it writes, without going through Fit."""
     r1 = _make_individual_result(
         "OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2], max_loglikelihood=-3.0
@@ -413,7 +413,7 @@ def test_contours_are_given_by_the_caller_not_the_fit_directory(tmp_path):
     assert Fit.from_folder(out, contours="gaussian").contours == "gaussian"
 
 
-def _write_summary(path):
+def _write_group(path):
     """The ``fit_results.json`` a ``run_individual_*_fits`` run leaves behind."""
     r1 = _make_individual_result("OpA", best_val=1.0, samples_vals=[0.8, 1.0, 1.2])
     r2 = _make_individual_result("OpB", best_val=2.0, samples_vals=[1.8, 2.0, 2.2])
@@ -428,7 +428,7 @@ def _write_payload_of(action, path):
     that is not about that must write the payload its action implies.
     """
     if action.startswith("run_individual_"):
-        return _write_summary(path)
+        return _write_group(path)
     _make_written_result().write(path)
     return path
 
@@ -791,7 +791,7 @@ def test_fit_type_is_unset_when_no_fit_action_ran(tmp_path, caplog):
 
 def test_individual_fit_comes_from_the_runcard_action(tmp_path):
     out = _write_runcard(tmp_path / "my_fit", action="run_individual_ultranest_fits")
-    _write_summary(out)
+    _write_group(out)
 
     assert Fit.from_folder(out).individual_fit is True
 
@@ -897,7 +897,7 @@ def test_a_summary_payload_under_a_joint_action_is_rejected(tmp_path):
     shape is never what decides — it is only checked against the action.
     """
     _write_runcard(tmp_path, action="run_analytic_fit")
-    _write_summary(tmp_path)
+    _write_group(tmp_path)
 
     with pytest.raises(ValueError, match="inconsistent"):
         Fit.from_folder(tmp_path)

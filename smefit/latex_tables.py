@@ -191,7 +191,9 @@ def _save_table_and_tex(df: pd.DataFrame, path: pathlib.Path) -> TexTable:
     ``.tex`` suffix: :func:`dataframe_to_tex` of the same table. The report
     renders the returned :class:`TexTable`."""
     result = savetable(df, path)
-    pathlib.Path(path).with_suffix(".tex").write_text(dataframe_to_tex(df), encoding="utf-8")
+    pathlib.Path(path).with_suffix(".tex").write_text(
+        dataframe_to_tex(df), encoding="utf-8"
+    )
     return TexTable.fromdf(result, path=result.path)
 
 

@@ -1,11 +1,13 @@
-"""Loading data, theory and fit_covmat must not compile JAX code per dataset."""
+"""Loading data, theory, fit_covmat and datasets_chi2 must not compile JAX code per dataset."""
 
 import json
+from types import SimpleNamespace
 
 import jax.monitoring
 import jax.numpy as jnp
 import yaml
 
+from smefit.chi2 import build_datasets_chi2
 from smefit.config import smefitConfig
 from smefit.core import DataGroup, TheoryGroup
 from smefit.loader import load_dataset, load_theory
@@ -77,9 +79,15 @@ def test_loading_compilations_do_not_scale_with_datasets(tmp_path):
 
         data = DataGroup([load_dataset(data_path, ds) for ds in entries])
         theory = TheoryGroup([load_theory(theory_path, ds) for ds in entries])
-        smefitConfig._build_fit_covmat(
+        fit_covmat = smefitConfig._build_fit_covmat(
             data, theory, use_t0=True, use_theory_covmat=True
         )
+        # building (not evaluating) the per-dataset chi2s only reads metadata
+        # off the model, so a stub stands in for an EFTModel
+        model = SimpleNamespace(
+            coefficients=SimpleNamespace(free_names=_OPERATORS, baseline_free=None)
+        )
+        build_datasets_chi2(model, data, fit_covmat)
     finally:
         jax.monitoring.unregister_event_duration_listener(listener)
 

@@ -3,8 +3,8 @@ smefit.core.py
 
 Core module of smefit, containing the main data classes for the framework.
 
-Per-dataset objects hold NumPy arrays: their shapes vary, so eager JAX would
-recompile every operation per dataset. The groups convert to ``jnp`` once.
+Per-dataset objects hold NumPy arrays to avoid JAX recompilation due to
+varying shapes. The groups convert to ``jnp`` only once.
 """
 
 import copy
@@ -78,7 +78,9 @@ class Dataset:
     @cached_property
     def syst_err_mult(self) -> np.ndarray:
         """Systematic uncertainties as percentage of central values."""
-        return self.syst_err / self.central_values[None, :]
+        # a zero central value gives inf/nan silently, as it did under JAX
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self.syst_err / self.central_values[None, :]
 
     def select(self, keep: np.ndarray | list[bool]) -> "Dataset":
         """The dataset restricted to the points where ``keep`` is true.

@@ -738,13 +738,14 @@ template_text: |
   `round_val` (default 3) sets the decimals.
 - Each block ends in a `Total` row, the group's summed chi2 over its summed
   data points, fit by fit; the last row, `All` / `Total`, is the same over
-  every dataset. A blank row separates the blocks (index `("", "")` in the
-  CSV, so drop those rows when reading it back).
+  every dataset. The group is the first level of the index, so the report and
+  the `.tex` draw a block per group; the CSV has no separator rows.
 - In a `Total`, each fit's `N_dat` and `chi2/N_dat` are over the datasets of
   the block it has.
 - Each dataset is evaluated on its own block of the fit covariance matrix:
   correlations between datasets are left out, of the totals too.
-- Written to `tables/datasets_chi2_comparison_table.csv`.
+- Written to `tables/datasets_chi2_comparison_table.csv`, and as LaTeX to
+  `tables/datasets_chi2_comparison_table.tex`, like every report table.
 - Fits run one coefficient at a time (`run_individual_*_fits`) are refused:
   their best-fit values are not one point of the likelihood.
 
@@ -760,7 +761,7 @@ template_text: |
   {@data_groups_chi2_comparison_table@}
 ```
 
-Written to `tables/data_groups_chi2_comparison_table.csv` (no blank rows).
+Written to `tables/data_groups_chi2_comparison_table.csv` and `.tex`.
 
 ### Configuring an action
 

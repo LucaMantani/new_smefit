@@ -3,6 +3,7 @@ bounds report tables, and the multi-fit bounds comparison table."""
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 from pathlib import Path
@@ -13,12 +14,13 @@ import pandas as pd
 import pytest
 import yaml
 
-from smefit import credible_intervals
+from smefit import credible_intervals, tables
 from smefit.core import Coefficient, CoefficientGroup
 from smefit.dataset_info import DatasetInfo
 from smefit.figures import plot_coefficient_bounds
 from smefit.fit_result import Fit, FitResult, FitResultGroup
 from smefit.latex_labels import default_latex_labels, make_latex_label
+from smefit.latex_tables import _save_table_and_tex
 from smefit.pca import PCA
 from smefit.tables import (
     chi2_scan_table,
@@ -36,6 +38,29 @@ from smefit.tables import (
 def _plain(name):
     """A ``latex_label`` for tests that are not about labels: names stay readable."""
     return name
+
+
+# ---------------------------------------------------------------------------
+# the decorator of every table
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        function
+        for name, function in inspect.getmembers(tables, inspect.isfunction)
+        if function.__module__ == tables.__name__ and not name.startswith("_")
+    ],
+    ids=lambda function: function.__name__,
+)
+def test_every_table_but_the_dataset_table_writes_its_tex(provider):
+    """A table added later gets the ``.tex`` too, or this says it does not."""
+    if provider is dataset_table:
+        # its cells are markdown links: write_dataset_table is its LaTeX form
+        assert provider.final_action is not _save_table_and_tex
+    else:
+        assert provider.final_action is _save_table_and_tex
 
 
 def _fim_entry(coeff_names, diag):
@@ -649,9 +674,13 @@ def test_coefficient_bounds_comparison_table_through_the_template_runcard(
         timeout=300,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    folder = tmp_path / "output/tables"
+    csvs = sorted(folder.glob("*.csv"))
+    assert csvs
+    assert sorted(folder.glob("*.tex")) == [csv.with_suffix(".tex") for csv in csvs]
 
     table = pd.read_csv(
-        tmp_path / "output/tables/coefficient_bounds_comparison_table.csv",
+        folder / "coefficient_bounds_comparison_table.csv",
         sep="\t",
         header=[0, 1],
         index_col=0,

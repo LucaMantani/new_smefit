@@ -1,0 +1,401 @@
+# AUTO-COPIED from template_runcards/report_post_fit.yaml by scripts/generate_skill_reference.py
+# — edit the original and regenerate; do not edit this copy.
+#
+# These are the repo's smoke-test runcards, so the settings blocks and the
+# overall shape are authoritative, but the PHYSICS CONTENT is placeholder:
+# the `datasets`, `coefficients` (especially any `expr` constraints) and
+# `external_chi2` entries are illustrative and must be replaced with ones
+# chosen for the analysis at hand — do not carry them over verbatim.
+# Report on fits that have already been run.
+# Before running it: run analytical_fit.yaml and ultranest_fit.yaml from this
+# directory, or list your own fits.
+#
+# The report has three parts, set by `template_text`:
+#   1. all the fits compared
+#   2. each fit on its own
+#   3. what the data of each fit constrain
+# Every command is explained. Delete the sections you do not need.
+#
+# What each part needs:
+#   - The chi2 tables of part 1 and all of part 3 rebuild the likelihood,
+#     so they need the database. The rest only reads the saved results.
+#   - Individual fits are refused by the contours, the correlations, the
+#     chi2 tables and all of part 3 since they don't have joint posteriors.
+
+# ---------------------------------------------------------------------------
+# The fits
+# ---------------------------------------------------------------------------
+# name:     the fit directory
+# path:     path to the directory. Default:smefit_results/fits, and downloaded from the server if missing
+# label:    Fit name to be shown in labels.
+# contours: how its 2D contours are drawn. kde (default) follows the samples;
+#           gaussian draws ellipses, only right for a Gaussian posterior
+fits:
+  - {name: analytical_fit, path: '.', label: '$\mathrm{Analytic}$', contours: gaussian}
+  - {name: ultranest_fit, path: '.', label: '$\mathrm{UltraNest}$', contours: kde}
+
+# The one fit whose datasets are written by `write_dataset_table` (see `actions_` below).
+fit: {name: ultranest_fit, path: '.'}
+
+# Each fit bring its own datasets, coefficients, paths or covariance flags here: each fit
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+# Global settings (apply to every command that has it). To change it for
+# one command only, write it in the command:
+#   {@plot_posterior_histograms(n_bins=50)@}
+# A list, such as bounds_levels: [68, 95], can only be written here.
+
+# Coefficients to show, in this order (default: all of them). The sections in the
+# PCA basis show PC1, PC2, ... instead, and stop the run if none of them is named,
+# so list both kinds: [OpD, OpWB, O8qt, PC1, PC2]. The contours need at least two.
+#   params_to_plot: [OpD, OpWB, O8qt, PC1, PC2]
+
+# Bounds, mass reach and contours
+bounds_levels: [68, 95]      # confidence levels, in percent (default: 68 and 95)
+# Type of credible intervals. eti (default) leaves the same probability out on each
+# side; hdi keeps the most probable values.
+interval_types: [eti, hdi]
+
+# Mark each fit's best-fit point in its own colour: a dot on its bars in the
+# bounds plot, a dashed line on the histograms, a cross on the contours
+# (default: false).
+show_best_fit: true
+
+# Bounds plot settings
+# x_log: true                # symmetric log axis (default: false)
+# lin_thr: 1.0e-2            # with x_log: the axis is linear below this value
+# x_min: -0.15               # axis limits (default: chosen from the bounds)
+# x_max: 0.05
+# rescale_bounds: false      # default true: multiply small rows by a power of ten,
+#                            # shown in their label. Ignored with x_log
+
+# Mass reach plot settings
+# y_log: false               # log axis (default: true)
+# y_min: 0.1                 # axis limits (default: chosen from the bars)
+# y_max: 10.0
+
+# Histograms
+n_bins: 30                   # bins per fit
+n_cols: 4                    # panels per row
+shared_bins: false           # comparison only. true: same bins for every fit;
+#                            # false: each fit binned over its own range
+
+# Contours
+# hatch: false               # default true: one hatch pattern per fit
+
+# Tables of bounds and of chi2
+# round_val: 3               # decimals
+
+# Chi2 tables
+show_baseline_chi2: true     # also give the chi2 at the baseline point (the SM by
+#                            # default), beside the one at the best fit
+
+# Heatmaps: correlations, Fisher, global information and PCA components.
+# As top-level keys these change all four; prefer a command argument for one.
+# cmap: PuOr                 # colour map
+# value_fmt: "{:.3f}"        # number format in each cell
+# colorbar: false            # colour scale beside the heatmap
+
+# PCA. Required by the PCA commands, but it may be left empty:
+pca_settings:
+  threshold: 1.0e-12         # a direction is flat if its eigenvalue is below this
+#                            # fraction of the largest one
+  min_weight: 0.01           # smaller weights are left out when writing a direction
+
+# Dataset table
+fetch_bibtex: False          # True: cite through INSPIRE and write dataset_table.bib
+compile_pdf: False           # True: also make dataset_table_preview.pdf (needs pdflatex)
+
+# ---------------------------------------------------------------------------
+# The report
+# ---------------------------------------------------------------------------
+# {@command@} runs a command and puts its output in the report.
+# {@fit@} writes the name of the fit.
+# {@with ...@} ... {@endwith@} repeats what is inside it:
+#   fits               once per fit, reading its saved results
+#   fits::fitcontext   once per fit, also loading its setup: datasets,
+#                      coefficients, RGE, external chi2, and best-fit point
+#   pcabasis           inside fits::fitcontext: replaces the coefficients by the
+#                      principal components (PCs) of that fit
+template_text: |
+    1. Fit Comparison
+    =================
+
+    Each command in this part takes all the fits at once, and makes one joint output.
+
+    Coefficient bounds
+    ------------------
+
+    ### Plot
+
+    One row per coefficient, one colour per fit. Thicker bars are the lower confidence levels.
+
+    {@plot_coefficient_bounds_comparison@}
+
+    ### Table
+
+    The same bounds as numbers, with a group of columns per fit.
+
+    {@coefficient_bounds_comparison_table@}
+
+    Mass reach
+    ----------
+
+    The new-physics scale that the data can test, in TeV: one group of bars per
+    coefficient, one bar per fit. The height is 1 over the square root of the
+    half-width of the bounds on c/Λ². Lower confidence levels reach higher, and are fainter.
+
+    {@plot_mass_reach_comparison@}
+
+    Posterior histograms
+    --------------------
+
+    The probability distribution of each coefficient, one panel each and one
+    colour per fit. Coefficients set by an `expr` have a panel too. All
+    distributions are normalized equally for easier comparison.
+
+    {@plot_posterior_histograms_comparison@}
+
+    Posterior contours
+    ------------------
+
+    The regions allowed for each pair of coefficients, one colour per fit. The
+    highest confidence level is filled, and the lower ones are outlines. A 95%
+    region holds 95% of the probability of the pair.
+
+    {@plot_posterior_contours_comparison@}
+
+    $\chi^2$
+    ---------
+
+    How well each fit describes its data: the $\chi^2$ per data point, at the best
+    fit and at the baseline. Correlations between datasets are left out. First
+    by dataset, then by each data group.
+
+    ### Dataset $\chi^2$ comparison
+
+    {@datasets_chi2_comparison_table@}
+
+    ### Data group $\chi^2$ comparison
+
+    {@data_groups_chi2_comparison_table@}
+
+    2. Each fit on its own
+    ======================
+
+    {@with fits@}
+    {@fit@}
+    ---------
+
+    ### Coefficient bounds
+
+    The bounds of this fit, as a plot and a table.
+
+    #### Bounds plot
+
+    {@plot_coefficient_bounds@}
+
+    #### Bounds table
+
+    {@coefficient_bounds_table@}
+
+    ### Mass reach
+
+    The mass reach of this fit, one bar per coefficient, in TeV.
+
+    {@plot_mass_reach@}
+
+    ### Posteriors
+
+    #### Histograms
+
+    The probability distribution of each coefficient, one panel each.
+
+    {@plot_posterior_histograms@}
+
+    #### Contours
+
+    The regions allowed for each pair of coefficients.
+
+    {@plot_posterior_contours@}
+
+    ### Correlations
+
+    Correlation among free coefficients: +(-)1 means that they rise together (opposite),
+    and 0 that they are not linearly correlated. `cmap` sets the colours of this heatmap.
+
+    {@plot_posterior_correlations(cmap="PuOr")@}
+
+    {@endwith@}
+
+    3. What the data of each fit constrain
+    ======================================
+
+    The likelihood of each fit is rebuilt and studied around its best fit.
+    Sources are the data groups of the fit, or its datasets.
+
+    {@with fits::fitcontext@}
+    {@fit@}
+    ---------
+
+
+    ### Datasets
+
+    The datasets of the fit, with their number of points, luminosity and
+    references. External likelihoods are not listed.
+
+    {@dataset_table@}
+
+    ### Data against theory
+
+    One figure per dataset. The upper panel shows the data with its total
+    experimental error, the SM prediction with its theory uncertainty, and the
+    EFT prediction at the best fit point, with a band representing the 68%
+    credible interval. The lower panel divides all of them by the SM.
+    The legend gives the $\chi^2$ per data point of the SM and of the EFT.
+
+    {@plot_data_theory_comparison@}
+
+    ### Fisher information
+
+    Which source constrains each coefficient when all the others are held fixed.
+    The table and the heatmap below show the same numbers in two ways.
+
+    #### Table
+
+    Exact values, each row adds up to 1. Also saved as a CSV file.
+
+    {@fisher_diagonals_normalised@}
+
+    #### Heatmap
+
+    For easier visualisation, in percentages rounded to one decimal.
+    Darker means a larger share. A black cell means a share of zero.
+
+    {@plot_fisher_diagonals_heatmap@}
+
+    ### Global information
+
+    The same question when all the coefficients are fitted together. A source
+    also gets credit here for separating two coefficients that the others cannot
+    tell apart. Again, the table and the heatmap show the same numbers in two ways.
+
+    #### Table
+
+    Exact values, each row adds up to 1. Also saved as a CSV file.
+
+
+    {@global_information_table@}
+
+    #### Heatmap
+
+    For easier visualisation, in percentages rounded to one decimal.
+    Darker means a larger share. A black cell means a share of zero.
+
+    {@plot_global_information_heatmap@}
+
+    ### Principal component analysis (PCA)
+
+    The PCA finds the linear combinations of coefficients best constrained by the data,
+    called directions or principal components (PCs). Ordered from best to worst.
+
+    #### Spectrum table
+
+    Shows a table with the eigenvalues and each of the PCs. Also saved as CSV.
+
+    - Eigenvalue: how strongly the data constrain it. Larger is better.
+    - Sigma: the expected uncertainty along it, 1/√Eigenvalue. Smaller is better.
+    - Ratio: its eigenvalue divided by that of PC1.
+    - Cumulative: the sum of the eigenvalues up to this row, divided by the total.
+    - Flat: True if unconstrained (Ratio below `threshold`).
+    - Direction: the linear combination of coefficients, with weights below `min_weight` chopped.
+
+    {@pca_spectrum@}
+
+    #### PCA Spectrum plot
+
+    The eigenvalue of each PC, normalized to the maximum, as bars, on a log scale.
+    Blue (red) bars are constrained (flat) directions. The dashed line is `threshold`.
+
+    {@plot_pca_spectrum@}
+
+    #### PCA components table
+
+    The decomposition of each PC (cols) into the original coefficients (rows).
+    Each number is the weight of the coefficient in the PC (in [-1,1]). Keeps small weights.
+
+    {@pca_components@}
+
+    #### PCA Components Heatmap
+
+    Same weights, rounded and in colour. Strong (pale) colours are large (small) weights.
+    Red (blue) is positive (negative). Only the relative signs within a column matter.
+
+    {@plot_pca_components_heatmap@}
+
+    {@with pcabasis@}
+
+    #### Bounds on the principal components
+
+    From here on, the fit-dependent PCs take the place of the coefficients.
+
+    {@plot_coefficient_bounds@}
+
+    {@coefficient_bounds_table@}
+
+    #### Posterior histograms of the principal components
+
+    The probability distribution of each component.
+
+    {@plot_posterior_histograms@}
+
+    #### Posterior contours of the principal components
+
+    The regions allowed for each pair of components.
+
+    {@plot_posterior_contours@}
+
+    #### Posterior correlations of the principal components
+
+    Nearly 0 for Gaussian likelihoods.
+
+    {@plot_posterior_correlations@}
+
+    #### Fisher information of the principal components
+
+    Which source constrains each component. Global information would give the same
+    numbers, unless datasets share a systematic uncertainty.
+
+    ##### Table
+
+    The exact shares.
+
+    {@fisher_diagonals_normalised@}
+
+    ##### Heatmap
+
+    The same shares at a glance, as rounded percentages.
+
+    {@plot_fisher_diagonals_heatmap@}
+
+    {@endwith@}
+    {@endwith@}
+
+# ---------------------------------------------------------------------------
+# What to run
+# ---------------------------------------------------------------------------
+# report(main=True)
+#   Builds the report written above. main=True makes it the main report of this run:
+#   it is saved as index.html and opens in the browser when done.
+#
+# fitcontext write_dataset_table
+#   Writes dataset_table.tex, a paper-ready LaTeX table of the datasets of a fit.
+#   The command needs a list of datasets: fitcontext takes it from the fit named
+#   in the `fit` key at the top. The table is written to <output>/dataset_table.tex.
+#   With several fits under `fits`, name one in `fit` and use fitcontext.
+#   With a single fit, use fits::fitcontext instead; then the `fit` key is not needed.
+actions_:
+  - report(main=True)
+  - fitcontext write_dataset_table

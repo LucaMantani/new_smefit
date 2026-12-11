@@ -619,11 +619,10 @@ def test_coefficient_bounds_comparison_table_through_the_template_runcard(
     ``actions_`` rather than in the ``template_text``, which would need pandoc;
     both parse their arguments the same way.
     """
-    template_path = (
-        Path(__file__).parents[1] / "template_runcards/coefficient_bounds_table.yaml"
-    )
+    template_path = Path(__file__).parents[1] / "template_runcards/report_post_fit.yaml"
     runcard = yaml.safe_load(template_path.read_text())
     assert "{@coefficient_bounds_comparison_table@}" in runcard.pop("template_text")
+    runcard.pop("fit")  # only for write_dataset_table: not needed here
     first, second = runcard["fits"]
     _write_fit(tmp_path / first["name"], {"OtG": _RAMP, "OpQM": _RAMP})
     _write_fit(tmp_path / second["name"], {"OpQM": _RAMP})

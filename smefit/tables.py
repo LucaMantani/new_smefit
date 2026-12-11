@@ -8,13 +8,14 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 import pandas as pd
-from reportengine.table import table
+from reportengine.table import table as csv_table
 
 from smefit.core import CoefficientGroup
 from smefit.credible_intervals import bounds_settings
 from smefit.dataset_chi2 import UNGROUPED
 from smefit.fisher import AggregateFisherNode
 from smefit.fit_result import Fit, FitNode
+from smefit.latex_tables import table
 from smefit.pca import PCA
 from smefit.plot_utils import select_params
 
@@ -608,7 +609,8 @@ def data_groups_chi2_comparison_table(
     return pd.DataFrame(cells, index=pd.Index(index), columns=comparison.columns())
 
 
-@table
+# its cells are markdown links: write_dataset_table is its LaTeX form
+@csv_table
 def dataset_table(dataset_info: Sequence) -> pd.DataFrame:
     """The datasets of the runcard, as :func:`write_dataset_table` lists them.
 

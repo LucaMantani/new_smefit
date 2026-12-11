@@ -478,6 +478,9 @@ class FitResultGroup:
         One per individual fit, each with a single free coefficient.
     free_parameters : list[str]
         The coefficients fitted, in the order they were fitted.
+    best_fit_point : dict[str, float]
+        The best fit of each coefficient, from its own individual fit. Not a
+        point of the joint space: each value minimises a different chi2.
     samples : dict[str, jnp.ndarray] or None
         Posterior samples per coefficient, from its own individual fit.
         ``None`` when no individual fit kept any, as for :class:`FitResult`.
@@ -488,6 +491,10 @@ class FitResultGroup:
         self.free_parameters: List[str] = [
             result.free_parameters[0] for result in results
         ]
+        self.best_fit_point: Dict[str, float] = {
+            name: result.best_fit_point[name]
+            for name, result in zip(self.free_parameters, results)
+        }
         samples = {}
         for name, result in zip(self.free_parameters, results):
             if result.samples is not None and name in result.samples:

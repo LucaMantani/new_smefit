@@ -31,29 +31,30 @@ pip install -U "jax[cuda12]" -f https://storage.googleapis.com/jax-releases/jax_
 
 > **Note:** This step is optional. If no GPU is available, JAX will fall back to CPU automatically.
 
-## Toggling experimental uncertainties per dataset
+## Rescaling uncertainties per dataset
 
-Two optional keys, `stat_unc` and `syst_unc`, can be set on any dataset entry
-in a runcard to opt out of statistical or systematic uncertainties for that
-dataset. This mirrors the existing `theory_cov: zero` opt-out for the theory
-covariance matrix.
+The optional `unc_scale` key of a dataset entry multiplies that dataset's
+statistical, systematic and theory uncertainties by the given factors:
 
 ```yaml
 datasets:
-  - {name: DATASET_A, order: LO, stat_unc: zero}                                    # stat off
-  - {name: DATASET_B, order: LO, syst_unc: zero}                                    # syst off
-  - {name: DATASET_C, order: LO, stat_unc: zero, syst_unc: zero, theory_cov: zero}  # everything off
+  - {name: DATASET_A, order: LO, unc_scale: {stat: 0.5}}                     # halve stat
+  - {name: DATASET_B, order: LO, unc_scale: {syst: 0}}                       # syst off
+  - {name: DATASET_C, order: LO, unc_scale: {stat: 2, syst: 2, th: 1.5}}
 ```
 
-- Default (key absent, or explicit `current`): the uncertainty is used as loaded
-  from the dataset file — unchanged behavior.
-- `zero`: the corresponding uncertainty is set to zero for that dataset only.
-  A warning is logged whenever this happens.
-- Any other value raises a `ValueError`.
+- Each of `stat`, `syst` and `th` (theory) is optional and defaults to 1, i.e. the
+  uncertainty as loaded. A factor of 0 switches that uncertainty off.
+- The factors rescale uncertainties, so the theory covariance matrix is
+  multiplied by the square of `th`.
+- A warning is logged for every factor other than 1; a negative or non-numeric
+  factor, or a key other than `stat`/`syst`/`th`, raises a `ValueError`.
+- `theory_cov: zero` still drops the theory covariance matrix without reading
+  it from the theory file, for datasets whose file carries none.
 
 ### Singular covariance matrix guard
 
-Zeroing out both `stat_unc` and `syst_unc` (and `theory_cov`) for a dataset
+Switching off both `stat` and `syst` (and the theory covariance) for a dataset
 makes its diagonal block of the fit covariance matrix all zeros, i.e.
 singular — which would kill the fit. `produce_fit_covmat` checks every
 dataset's diagonal block individually and raises a single `ValueError`

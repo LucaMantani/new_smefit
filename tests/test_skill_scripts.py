@@ -442,6 +442,38 @@ def test_unknown_theory_cov_is_rejected(tmp_path):
     assert "theory_cov 'aggressive' not in theory file" in out
 
 
+def test_unc_scale_is_a_known_dataset_key(tmp_path):
+    code, out = validate(
+        tmp_path,
+        datasets=[
+            {
+                "name": "TESTDATA",
+                "order": "NLO",
+                "unc_scale": {"stat": 0.5, "syst": 2, "th": 0},
+            }
+        ],
+    )
+    assert code == 0, out
+    assert "OK (0 warning(s))" in out
+
+
+@pytest.mark.parametrize(
+    "block, message",
+    [
+        ({"stat": -1}, "unc_scale.stat must be a non-negative number"),
+        ({"stats": 2}, "unknown unc_scale key 'stats'"),
+        (2.0, "unc_scale must be a mapping"),
+    ],
+)
+def test_invalid_unc_scale_is_rejected(tmp_path, block, message):
+    code, out = validate(
+        tmp_path,
+        datasets=[{"name": "TESTDATA", "order": "NLO", "unc_scale": block}],
+    )
+    assert code == 1, out
+    assert message in out
+
+
 def test_max_scale_is_a_known_key_in_both_forms(tmp_path):
     """The global key and the dataset-entry key, with the fixture's points
     (all at 100 GeV) kept by the cut."""

@@ -558,11 +558,7 @@ def trash(
             f"Unknown resource type '{resource_type}'. "
             f"Choose from: {', '.join(RESOURCE_TYPES)}"
         )
-    config = _load_config()
-    resolved_server = (
-        server if server is not None else _auto_server(config, need_write=True)
-    )
-    deleter_name = user_name(config)
+    deleter_name = user_name()
     client = _get_client(server, need_write=True)
 
     remote = _remote_path(resource_type, resource_name)

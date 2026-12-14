@@ -87,6 +87,9 @@ smefit_ls fit --project              # choose the project from a numbered list
 # Show only resources whose name contains a pattern (case-insensitive)
 smefit_ls fit --grep FCCee
 
+# The 10 most recent fits, newest first (N per table for `registry`)
+smefit_ls fit --last 10
+
 # Show the comment column (hidden by default); works with every resource type and --local
 smefit_ls fit -c
 
@@ -95,7 +98,7 @@ smefit_ls registry --server public
 ```
 
 Every option has a short form: `-s/--server`, `-p/--project`, `-g/--grep`,
-`-t/--type`, `-c/--comments`, `-l/--local` (e.g. `smefit_ls fit -p linear_fits -c`).
+`-n/--last`, `-t/--type`, `-c/--comments`, `-l/--local` (e.g. `smefit_ls fit -p linear_fits -c`).
 
 `smefit_ls registry` output example:
 

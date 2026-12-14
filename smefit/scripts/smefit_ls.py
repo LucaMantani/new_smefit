@@ -1,7 +1,8 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-g PATTERN] [-t TYPE] [-c] [-l]
+    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-g PATTERN] [-n N]
+              [-t TYPE] [-c] [-l]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -17,6 +18,9 @@ one from an interactive list instead.
 
 Use -g/--grep PATTERN to show only resources whose name contains PATTERN
 (case-insensitive).
+
+Resources are listed by name. Use -n/--last N to list the N most recent instead,
+newest first (N per table when several are shown).
 
 Comments are hidden by default; use -c/--comments to show them.
 
@@ -126,7 +130,7 @@ def _fit_rows(fits: dict, show_comments: bool = False):
         headers.append("Comment")
 
     plain, colored = [], []
-    for name, meta in sorted(fits.items()):
+    for name, meta in fits.items():
         date = meta.get("created_at", "")[:10]
         rge_val = meta.get("has_rge", False)
         rge_str = "yes" if rge_val else "no"
@@ -157,7 +161,7 @@ def _report_rows(reports: dict, show_comments: bool = False):
         headers.append("Comment")
 
     plain, colored = [], []
-    for name, meta in sorted(reports.items()):
+    for name, meta in reports.items():
         date = meta.get("created_at", "")[:10]
         uploader = meta.get("uploaded_by") or ""
         p = [name, date, uploader]
@@ -185,7 +189,7 @@ def _misc_rows(entries: list, misc_reg: dict, show_comments: bool = False):
         headers.append("Comment")
 
     plain, colored = [], []
-    for name in sorted(entries):
+    for name in entries:
         meta = misc_reg.get(name, {})
         date = meta.get("uploaded_at", "")[:10]
         uploader = meta.get("uploaded_by") or ""
@@ -212,7 +216,7 @@ def _bin_rows(bin_reg: dict, show_comments: bool = False):
         headers.append("Comment")
 
     plain, colored = [], []
-    for key, meta in sorted(bin_reg.items()):
+    for key, meta in bin_reg.items():
         rtype = meta.get("resource_type", "")
         rname = meta.get("resource_name", key)
         date = meta.get("deleted_at", "")[:10]
@@ -239,12 +243,37 @@ def _matches(name: str, pattern: str | None) -> bool:
     return pattern is None or pattern.lower() in name.lower()
 
 
-def _filter_suffix(project: str | None, pattern: str | None) -> str:
-    """Table-title suffix naming the active project and name filters."""
+def _select(entries: dict, last: int | None, date_key: str) -> dict:
+    """Order *entries* for display: by name, or with *last* the newest *last* first.
+
+    The row builders keep the order they are given, so this is the one place
+    listings are ordered. Entries without a *date_key* count as the oldest.
+    """
+    by_name = sorted(entries.items())
+    if last is None:
+        return dict(by_name)
+    newest = sorted(by_name, key=lambda item: item[1].get(date_key) or "", reverse=True)
+    return dict(newest[:last])
+
+
+def _filter_suffix(
+    project: str | None, pattern: str | None, last: int | None = None
+) -> str:
+    """Table-title suffix naming the active project, name and recency filters."""
     suffix = f" [{project}]" if project else ""
     if pattern is not None:
         suffix += f" [~{pattern}]"
+    if last is not None:
+        suffix += f" [newest {last}]"
     return suffix
+
+
+def _positive_int(value: str) -> int:
+    """argparse type for -n/--last."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
+    return number
 
 
 # ---------------------------------------------------------------------------
@@ -333,22 +362,24 @@ def _main_local(args) -> None:
             sys.exit(0)
 
     def _filter_fits(fits):
-        return {
+        selected = {
             k: v
             for k, v in fits.items()
             if _matches(k, args.grep)
             and (project_filter is None or v.get("project") == project_filter)
         }
+        return _select(selected, args.last, "created_at")
 
     def _filter_reports(reports):
-        return {
+        selected = {
             k: v
             for k, v in reports.items()
             if _matches(k, args.grep)
             and (project_filter is None or v.get("project") == project_filter)
         }
+        return _select(selected, args.last, "created_at")
 
-    title_suffix = _filter_suffix(project_filter, args.grep)
+    title_suffix = _filter_suffix(project_filter, args.grep, args.last)
     print(f"\n  {_dim(str(local_results_dir / 'registry.json'))}")
 
     if resource_type in ("registry", "fit", "report", "rge"):
@@ -356,7 +387,9 @@ def _main_local(args) -> None:
         reports = _filter_reports(registry.get("reports", {}))
 
         if resource_type == "rge":
-            rge_fits = {k: v for k, v in fits.items() if v.get("has_rge")}
+            rge_fits = _filter_fits(
+                {k: v for k, v in registry.get("fits", {}).items() if v.get("has_rge")}
+            )
             _table(
                 f"Local fits with rge_matrix.pkl ({len(rge_fits)}){title_suffix}",
                 *_fit_rows(rge_fits, args.comments),
@@ -442,6 +475,14 @@ def main():
         help="Show only resources whose name contains PATTERN (case-insensitive).",
     )
     parser.add_argument(
+        "-n",
+        "--last",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="List the N most recent resources, newest first (N per table).",
+    )
+    parser.add_argument(
         "-c",
         "--comments",
         action="store_true",
@@ -484,22 +525,24 @@ def main():
                 sys.exit(0)
 
         def _filter_fits(fits):
-            return {
+            selected = {
                 k: v
                 for k, v in fits.items()
                 if _matches(k, args.grep)
                 and (project_filter is None or v.get("project") == project_filter)
             }
+            return _select(selected, args.last, "created_at")
 
         def _filter_reports(reports):
-            return {
+            selected = {
                 k: v
                 for k, v in reports.items()
                 if _matches(k, args.grep)
                 and (project_filter is None or v.get("project") == project_filter)
             }
+            return _select(selected, args.last, "created_at")
 
-        title_suffix = _filter_suffix(project_filter, args.grep)
+        title_suffix = _filter_suffix(project_filter, args.grep, args.last)
 
         if args.resource_type == "registry":
             registry = downloader.get_registry()
@@ -538,8 +581,8 @@ def main():
                 {r: registry["fits"][r] for r in resources if r in registry["fits"]}
             )
             _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
-            if not project_filter:
-                for r in resources:
+            if not project_filter and args.last is None:
+                for r in sorted(resources):
                     if r not in registry["fits"] and _matches(r, args.grep):
                         print(f"  {_bold(r)}  {_dim('(not in registry)')}")
             print()
@@ -554,12 +597,21 @@ def main():
             print()
 
         elif args.resource_type == "misc":
-            entries = [
-                e for e in downloader.list_resources("misc") if _matches(e, args.grep)
-            ]
             misc_reg = downloader.get_misc_registry()
+            entries = list(
+                _select(
+                    {
+                        e: misc_reg.get(e, {})
+                        for e in downloader.list_resources("misc")
+                        if _matches(e, args.grep)
+                    },
+                    args.last,
+                    "uploaded_at",
+                )
+            )
+            suffix = _filter_suffix(None, args.grep, args.last)
             _table(
-                f"misc/ ({len(entries)} entries){_filter_suffix(None, args.grep)}",
+                f"misc/ ({len(entries)} entries){suffix}",
                 *_misc_rows(entries, misc_reg, args.comments),
             )
             print()
@@ -572,13 +624,17 @@ def main():
                     for k, v in bin_reg.items()
                     if v.get("resource_type") == args.bin_type
                 }
-            bin_reg = {
-                k: v
-                for k, v in bin_reg.items()
-                if _matches(v.get("resource_name", k), args.grep)
-            }
+            bin_reg = _select(
+                {
+                    k: v
+                    for k, v in bin_reg.items()
+                    if _matches(v.get("resource_name", k), args.grep)
+                },
+                args.last,
+                "deleted_at",
+            )
             type_suffix = f" [{args.bin_type}]" if args.bin_type else ""
-            type_suffix += _filter_suffix(None, args.grep)
+            type_suffix += _filter_suffix(None, args.grep, args.last)
             _table(
                 f"Bin ({len(bin_reg)} entries){type_suffix}",
                 *_bin_rows(bin_reg, args.comments),

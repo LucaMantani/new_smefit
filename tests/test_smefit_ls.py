@@ -1,7 +1,8 @@
 """Tests for the ``smefit_ls`` CLI.
 
 The Comment column is shown only on request, a bare ``--project`` lets the
-user choose the project from a list, and ``--grep`` filters by name.
+user choose the project from a list, ``--grep`` filters by name and ``--last``
+lists the most recent resources first.
 """
 
 from __future__ import annotations
@@ -25,13 +26,17 @@ REGISTRY = {
             "created_at": "2026-01-01T00:00:00",
             "comment": COMMENT,
             "project": "alpha",
+            "has_rge": True,
         },
         "fit_b": {"created_at": "2026-01-02T00:00:00", "project": "beta"},
     },
     "reports": {"rep_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT}},
     "projects": ["beta", "alpha"],
 }
-MISC_REGISTRY = {"file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT}}
+MISC_REGISTRY = {
+    "file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT},
+    "later.pkl": {"uploaded_at": "2026-02-01"},
+}
 BIN_REGISTRY = {
     "fit/old": {
         "resource_type": "fit",
@@ -64,7 +69,9 @@ class FakeDownloader:
 
     def list_resources(self, resource_type: str) -> list[str]:
         # fit_x is on the server but missing from the registry.
-        return {"fit": ["fit_a", "fit_b", "fit_x"], "misc": ["file.pkl"]}[resource_type]
+        return {"fit": ["fit_a", "fit_b", "fit_x"], "misc": ["file.pkl", "later.pkl"]}[
+            resource_type
+        ]
 
 
 @pytest.fixture
@@ -361,3 +368,117 @@ def test_grep_filters_local_listings(
     assert "Local fits (1) [~b]" in out
     assert "fit_b" in out
     assert "fit_a" not in out
+
+
+# ---------------------------------------------------------------------------
+# -n/--last: the most recent resources, newest first
+# ---------------------------------------------------------------------------
+
+
+def test_listings_are_by_name_by_default(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit")
+    assert out.index("fit_a") < out.index("fit_b")
+    assert "fit_x" in out
+
+
+@pytest.mark.parametrize("flag", ["-n", "--last"])
+def test_last_lists_newest_first(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", flag, "2")
+    assert "Fits (2) [newest 2]" in out
+    assert out.index("fit_b") < out.index("fit_a")
+
+
+def test_last_keeps_the_most_recent(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "-n", "1")
+    assert "Fits (1) [newest 1]" in out
+    assert "fit_b" in out
+    assert "fit_a" not in out
+    # A fit missing from the registry has no date, so it is not among the newest.
+    assert "fit_x" not in out
+
+
+def test_last_applies_per_table(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "registry", "-n", "1")
+    assert "Fits (1) [newest 1]" in out
+    assert "Reports (1) [newest 1]" in out
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_last_picks_among_rge_fits(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    local_registry: None,
+    local: bool,
+) -> None:
+    """The newest fit (fit_b) has no RGE matrix: the newest RGE fit is fit_a."""
+    out = run(smefit_ls, monkeypatch, capsys, "rge", "-n", "1", *["-l"] * local)
+    assert "fit_a" in out
+    assert "fit_b" not in out
+
+
+def test_last_orders_misc_by_upload_date(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "misc", "-n", "1")
+    assert "misc/ (1 entries) [newest 1]" in out
+    assert "later.pkl" in out
+    assert "file.pkl" not in out
+
+
+def test_last_applies_to_the_bin(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "bin", "-n", "1")
+    assert "Bin (1 entries) [newest 1]" in out
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_last_rejects_non_positive_counts(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    value: str,
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run(smefit_ls, monkeypatch, capsys, "fit", "-n", value)
+    assert exc.value.code == 2
+
+
+def test_select_puts_undated_entries_last_and_breaks_ties_by_name(
+    smefit_ls: types.ModuleType,
+) -> None:
+    entries = {
+        "undated": {},
+        "b_same_day": {"created_at": "2026-01-02"},
+        "a_same_day": {"created_at": "2026-01-02"},
+        "older": {"created_at": "2026-01-01"},
+    }
+    assert list(smefit_ls._select(entries, None, "created_at")) == sorted(entries)
+    assert list(smefit_ls._select(entries, 10, "created_at")) == [
+        "a_same_day",
+        "b_same_day",
+        "older",
+        "undated",
+    ]

@@ -22,6 +22,7 @@
   ],
   "derived_keys": [
     "chi2",
+    "coefficient_class",
     "data",
     "data_groups",
     "datasets_chi2",
@@ -111,7 +112,6 @@
     "shared_bins",
     "show_baseline_chi2",
     "spider_baseline",
-    "spider_classes",
     "spider_log",
     "spider_radial_lines",
     "spider_rmax",
@@ -206,6 +206,10 @@
       "known_keys": [
         "n_points"
       ]
+    },
+    "coefficient_classes": {
+      "defaults": {},
+      "known_keys": null
     },
     "coefficients": {
       "defaults": {},
@@ -372,6 +376,7 @@
     "bounds_levels",
     "chi2_scan_settings",
     "cmap",
+    "coefficient_classes",
     "coefficients",
     "colorbar",
     "compile_pdf",
@@ -407,7 +412,6 @@
     "shared_bins",
     "show_baseline_chi2",
     "spider_baseline",
-    "spider_classes",
     "spider_log",
     "spider_radial_lines",
     "spider_rmax",

@@ -6,7 +6,7 @@ Functions for creating figures and plots.
 
 import itertools
 import logging
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import jax.numpy as jnp
@@ -21,6 +21,7 @@ from matplotlib.patches import Ellipse, Patch, StepPatch, Wedge
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
 
+from smefit.coefficient_classes import CoefficientClass
 from smefit.core import DataGroup
 from smefit.credible_intervals import bounds_settings
 from smefit.fit_result import Fit, FitNode, FitResult
@@ -1080,33 +1081,22 @@ def _region_width(pieces: Sequence[tuple[float, float]]) -> float:
     return width if width > 0 else np.nan
 
 
-def _spider_classes(
-    names: Sequence[str], spider_classes: Mapping[str, Sequence[str]] | None
-) -> tuple[list[str], list[tuple[str, int, int]]]:
-    """The spokes of a spider plot in drawing order, and the classes they
-    fall in.
+def _spider_spokes(
+    names: Sequence[str], coefficient_class: CoefficientClass
+) -> tuple[list[str], list[tuple[int, int]]]:
+    """The spokes of a spider plot in drawing order, and the arcs of the ring.
 
-    Returns the names reordered class by class, in the order of
-    ``spider_classes`` and of each class's own list, those in no class last;
-    and per class with at least one spoke, ``(class, first, last)``, the
-    indices of its first and last spoke in that order.
+    The names reordered class by class (those in no class last, with no arc),
+    and each class with a spoke as an arc ``(first, last)``, the indices of
+    its first and last spoke.
     """
-    if not spider_classes:
-        return list(names), []
-    available = set(names)
-    ordered: list[str] = []
+    spokes: list[str] = []
     spans = []
-    for cls, members in spider_classes.items():
-        if isinstance(members, str):
-            members = [members]
-        kept = [
-            m for m in dict.fromkeys(members) if m in available and m not in ordered
-        ]
-        if kept:
-            spans.append((cls, len(ordered), len(ordered) + len(kept) - 1))
-            ordered.extend(kept)
-    ordered.extend(name for name in names if name not in ordered)
-    return ordered, spans
+    for cls, members in coefficient_class.group(names):
+        if cls is not None:
+            spans.append((len(spokes), len(spokes) + len(members) - 1))
+        spokes.extend(members)
+    return spokes, spans
 
 
 def _spider(
@@ -1116,7 +1106,7 @@ def _spider(
     bounds_levels: float | Sequence[float] | None,
     interval_types: str | Sequence[str] | None,
     spider_baseline: str | None,
-    spider_classes: Mapping[str, Sequence[str]] | None,
+    coefficient_class: CoefficientClass,
     spider_log: bool,
     spider_rmin: float | None,
     spider_rmax: float | None,
@@ -1193,7 +1183,7 @@ def _spider(
                     f"plot_spider: no coefficient of {context} has a width "
                     f"ratio to draw at {level:.10g}% ({interval_type})."
                 )
-            spokes, spans = _spider_classes(spokes, spider_classes)
+            spokes, spans = _spider_spokes(spokes, coefficient_class)
             values = np.array(
                 [[ratios[fit.fit_name][name] for name in spokes] for fit in others]
             )
@@ -1202,7 +1192,7 @@ def _spider(
                     values,
                     [latex_label(name) for name in spokes],
                     [fit.plot_label for fit in others],
-                    [(first, last) for _, first, last in spans],
+                    spans,
                     spider_log,
                     spider_rmin,
                     spider_rmax,
@@ -1363,11 +1353,11 @@ def _spider_figure(
 def plot_spider(
     fits: Sequence,
     latex_label: Callable,
+    coefficient_class: CoefficientClass,
     params_to_plot: Sequence | str | None = None,
     bounds_levels: int | float | Sequence | None = None,
     interval_types: str | Sequence | None = None,
     spider_baseline: str | None = None,
-    spider_classes: Mapping | None = None,
     spider_log: bool = True,
     spider_rmin: int | float | None = None,
     spider_rmax: int | float | None = None,
@@ -1394,10 +1384,16 @@ def plot_spider(
         to compare with it.
     latex_label : Callable[[str], str]
         Writes a name in LaTeX (the ``latex_label`` resource).
+    coefficient_class : smefit.coefficient_classes.CoefficientClass
+        The class of each coefficient (the ``coefficient_class`` resource):
+        the built-in classes of :mod:`smefit.coefficient_classes`, with the
+        exceptions in the runcard's ``coefficient_classes``. The spokes are
+        drawn class by class, anticlockwise from 12 o'clock, each class a
+        coloured arc of the ring the coefficient labels sit on; coefficients
+        in no class come last, with no arc. The class names are not drawn.
     params_to_plot : list of str, optional
-        Restrict the spokes to these coefficients, in this order,
-        anticlockwise from 12 o'clock (``spider_classes`` reorders them by
-        class). All of them by default.
+        Restrict the spokes to these coefficients. All of them by default.
+        Their order is set by ``coefficient_class``, not by this list.
     bounds_levels : float or list of float, optional
         The confidence levels, in percent, 68 and 95 by default — the same key
         the bounds plots and tables read. One figure per level, as two levels'
@@ -1409,12 +1405,6 @@ def plot_spider(
     spider_baseline : str, optional
         The ``name`` of the ``fits`` entry the others are compared with; the
         first entry by default. It is not drawn itself.
-    spider_classes : dict of str to list of str, optional
-        Groups of coefficients, e.g. ``{Top: [OtG, OtW], Higgs: [OpG]}``:
-        the spokes are ordered class by class, in the order given, each class
-        a coloured arc of the ring the coefficient labels sit on. The class
-        names are not drawn: the arcs only group the spokes. Coefficients in
-        no class come last, with no arc. None by default.
     spider_log : bool, optional
         Logarithmic radial scale, the default: the ratios typically span
         several decades.
@@ -1445,7 +1435,7 @@ def plot_spider(
         bounds_levels,
         interval_types,
         spider_baseline,
-        spider_classes,
+        coefficient_class,
         spider_log,
         spider_rmin,
         spider_rmax,

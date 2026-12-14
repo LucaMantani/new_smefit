@@ -29,6 +29,11 @@ from smefit.blackjax_samplers import (
     BJ_SHARED_SETTINGS,
 )
 from smefit.chi2 import Chi2, build_chi2, build_datasets_chi2
+from smefit.coefficient_classes import (
+    CoefficientClass,
+    make_coefficient_class,
+    moved_coefficients,
+)
 from smefit.core import Coefficient, CoefficientGroup, DataGroup, TheoryGroup
 from smefit.credible_intervals import _INTERVAL_TYPES
 from smefit.external_chi2 import load_external_chi2
@@ -282,6 +287,60 @@ class smefitConfig(Config):
         carry no default of their own.
         """
         return make_latex_label(latex_labels)
+
+    def parse_coefficient_classes(
+        self, coefficient_classes: object
+    ) -> dict[str, list[str]]:
+        """Parse the optional exceptions to the built-in coefficient classes.
+
+        .. code-block:: yaml
+
+            coefficient_classes:
+              4H: [O81qq]            # moved out of 2L2H, its built-in class
+              Top: [OtG, OtW, OtZ]   # a class of the report's own
+
+        Per class, the coefficients moved into it, on top of the built-in
+        classes (:data:`smefit.coefficient_classes.default_coefficient_classes`):
+        a class name means the built-in class of that name, and a new name a
+        new class, drawn after the built-in ones. A coefficient moved into two
+        classes is refused; a class named twice already is, by the runcard
+        loader. Reports read the result through
+        :meth:`produce_coefficient_class`.
+        """
+        if not isinstance(coefficient_classes, Mapping):
+            raise ConfigError(
+                "coefficient_classes must be a mapping of class to its list of "
+                f"coefficients, got {type(coefficient_classes).__name__}"
+            )
+        classes: dict[str, list[str]] = {}
+        for cls, names in coefficient_classes.items():
+            if isinstance(names, str):
+                names = [names]
+            if not isinstance(names, Sequence) or not all(
+                isinstance(name, str) for name in names
+            ):
+                raise ConfigError(
+                    f"Class '{cls}' must list its coefficients, "
+                    f"got {type(names).__name__}"
+                )
+            classes[str(cls)] = list(names)
+        try:
+            moved_coefficients(classes)
+        except ValueError as err:
+            raise ConfigError(f"coefficient_classes: {err}") from err
+        return classes
+
+    def produce_coefficient_class(
+        self, coefficient_classes: Mapping[str, Sequence[str]] | None = None
+    ) -> CoefficientClass:
+        """The classification report figures use to group coefficients: the
+        built-in classes, with the runcard's exceptions.
+
+        Takes only an optional key, so it resolves for any runcard. The key is
+        the one place "absent" is valid: consumers require this resource and
+        carry no default of their own.
+        """
+        return make_coefficient_class(coefficient_classes)
 
     def parse_rge(self, rge: Mapping) -> dict[str, Any]:
         """Parse and validate RGE settings.

@@ -17,11 +17,12 @@ spider_baseline: analytical_fit
 bounds_levels: 95
 interval_types: eti
 
-# group the spokes into classes, each a coloured arc of the ring the
-# coefficient labels sit on; coefficients in no class come last
-spider_classes:
-  Higgs: [OpD]
-  Diboson: [OpWB]
+# coefficients are grouped by the built-in operator classes of
+# smefit/coefficient_classes.py. List coefficients under an existing class to move them
+# there, or name a new class. For example, here the Yukawa operators get
+# a class of their own
+coefficient_classes:
+  Yukawa: [Ocp, Obp, Otp, Omup, Otap]
 
 # restrict the spokes to these coefficients
 # params_to_plot: [OpD, OpWB]

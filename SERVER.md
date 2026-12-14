@@ -91,6 +91,9 @@ smefit_ls fit -c
 smefit_ls registry --server public
 ```
 
+Every option has a short form: `-s/--server`, `-p/--project`, `-t/--type`,
+`-c/--comments`, `-l/--local` (e.g. `smefit_ls fit -p linear_fits -c`).
+
 `smefit_ls registry` output example:
 
 ```text

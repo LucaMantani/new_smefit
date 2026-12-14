@@ -43,10 +43,15 @@ BIN_REGISTRY = {
 
 
 class FakeDownloader:
-    """Stands in for ``server_utils.Downloader``, serving the registries above."""
+    """Stands in for ``server_utils.Downloader``, serving the registries above.
+
+    Records the server each instance was asked for in ``servers``.
+    """
+
+    servers: list[str | None] = []
 
     def __init__(self, server: str | None = None) -> None:
-        pass
+        self.servers.append(server)
 
     def get_registry(self) -> dict:
         return json.loads(json.dumps(REGISTRY))
@@ -67,6 +72,7 @@ def smefit_ls(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     monkeypatch.setattr(server_utils, "Downloader", FakeDownloader)
+    monkeypatch.setattr(FakeDownloader, "servers", [])
     yield importlib.import_module("smefit.scripts.smefit_ls")
     root.handlers[:] = handlers
     root.setLevel(level)
@@ -205,3 +211,59 @@ def test_named_project_needs_no_prompt(
     out = run(smefit_ls, monkeypatch, capsys, "fit", "--project", "beta")
     assert "fit_b" in out
     assert "fit_a" not in out
+
+
+# ---------------------------------------------------------------------------
+# Short options
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["-s", "--server"])
+def test_server_option(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    run(smefit_ls, monkeypatch, capsys, "fit", flag, "public")
+    assert FakeDownloader.servers == ["public"]
+
+
+@pytest.mark.parametrize("flag", ["-p", "--project"])
+def test_project_option(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", flag, "beta")
+    assert "fit_b" in out
+    assert "fit_a" not in out
+
+
+@pytest.mark.parametrize("flag", ["-t", "--type"])
+def test_type_option(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    assert "Bin (1 entries) [fit]" in run(
+        smefit_ls, monkeypatch, capsys, "bin", flag, "fit"
+    )
+    assert "Bin (0 entries) [report]" in run(
+        smefit_ls, monkeypatch, capsys, "bin", flag, "report"
+    )
+
+
+@pytest.mark.parametrize("flag", ["-l", "--local"])
+def test_local_option(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    local_registry: None,
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", flag)
+    assert "Local fits (2)" in out
+    assert FakeDownloader.servers == []

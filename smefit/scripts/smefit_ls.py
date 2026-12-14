@@ -1,7 +1,7 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project [NAME]] [-c]
+    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-t TYPE] [-c] [-l]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -9,10 +9,10 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
   registry    – displays the full registry with all tracked metadata.
   misc        – lists contents of misc/ with metadata from registry_misc.json.
   bin         – lists trashed resources with deletion metadata from bin/registry_bin.json.
-                Use --type {fit,report,misc} to filter by resource type.
+                Use -t/--type {fit,report,misc} to filter by resource type.
 
-Use --project NAME to restrict the output to resources belonging to that project.
-Use --project alone, or a name that does not match any known project, to choose
+Use -p/--project NAME to restrict the output to resources belonging to that project.
+Use -p alone, or a name that does not match any known project, to choose
 one from an interactive list instead.
 
 Comments are hidden by default; use -c/--comments to show them.
@@ -391,6 +391,7 @@ def main():
         help="Type of resource to list (default: registry).",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -400,6 +401,7 @@ def main():
         ),
     )
     parser.add_argument(
+        "-p",
         "--project",
         nargs="?",
         const=_PICK_PROJECT,
@@ -417,6 +419,7 @@ def main():
         help="Show the Comment column (hidden by default).",
     )
     parser.add_argument(
+        "-t",
         "--type",
         choices=["fit", "report", "misc"],
         default=None,
@@ -425,6 +428,7 @@ def main():
         help="Filter bin output by resource type: fit, report, or misc (only with 'bin').",
     )
     parser.add_argument(
+        "-l",
         "--local",
         action="store_true",
         help=(

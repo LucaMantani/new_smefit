@@ -208,6 +208,40 @@ Identical before and after merging `main`.
   distance. Counting the quadratic terms beyond the local slope needs more
   than one point: see "Out of scope".
 
+### UV parameters that enter only through matching relations
+
+- **How J is computed.** With free UV couplings g and Wilson coefficients
+  c(g) given by `expr` relations, J follows from the chain rule:
+  J = (∂T/∂c)·(∂c/∂g), so I_g = (∂c/∂g)ᵀ · I_c · (∂c/∂g), with I_c the
+  Fisher information on the Wilson coefficients. Nothing extra is needed: the
+  relations are evaluated with JAX functions, so
+  `jax.jacfwd(eft_model.forward_map)` differentiates through them.
+- **Checked on the template.** For CMS_tt2D_8TeV_dilep_MttYtt, which sees
+  only OtG = y² + 0.5·OpWB², both entries give the same I_OtG ≈ 165:
+  F_yy = 0.0174 = (2y)²·I_OtG at y = 0.00514, and
+  F_OpWB,OpWB = 4.63·10⁻⁵ = (OpWB)²·I_OtG at OpWB = 0.00053.
+- **No linear term ⇒ zero at g = 0, and correctly so.** For tree-level
+  matching c ∝ g²/M², ∂c/∂g = 2g/M² vanishes at g = 0, so
+  I_g = 4g²·I_c/M⁴ = 0 there for every dataset. The predictions do not change
+  to first order in g; with data at the SM, χ² − χ²_min grows like g⁴, so there
+  is no Gaussian information on g at that point.
+- **The current definition does not rescue this.** At g = 0 it gives
+  ½ ∂²χ²/∂g² = −2·rᵀC⁻¹L/M², the residual term alone: pure data fluctuation,
+  either sign, zero for SM Asimov data. Shares built from it are ratios of
+  fluctuations.
+- **In the report**, such a parameter triggers the 0/0 message in the Fisher
+  table and the flat-direction error in the global information table (plan
+  step 3), which is the honest outcome.
+- **What gives meaningful numbers for such models:**
+  - the information on the Wilson coefficients, or on g², where the
+    dependence is linear, translated to g with the chain rule ("how much does
+    this dataset constrain g²?" is the well-posed question);
+  - evaluating at the best fit when it lies away from g = 0
+    (I_g = 4ĝ²·I_c/M⁴), keeping in mind that such posteriors are often
+    symmetric in ±g or pile up at g = 0;
+  - the posterior-averaged Fisher of issue #208, which gives
+    E[4g²]·I_c/M⁴: non-zero, and growing with how far the posterior extends.
+
 ## Current vs proposed
 
 | | Current: ½·Hessian of each source's χ² | Proposed: JᵀC⁻¹J for data, ½·Hessian for externals |
@@ -361,6 +395,10 @@ of a quadratic fit:
   Cramér–Rao bound (Van Trees inequality).
 - Needs posterior samples, so it works only under `fitcontext` (on a fit that
   has run), not with gradient descent alone.
+- Strongest motivation: UV models with no linear term (c ∝ g²), where the
+  point Fisher on g is exactly zero at the SM and the average, E[4g²]·I_c/M⁴,
+  is not (see "UV parameters that enter only through matching relations").
+  Not yet added to the issue text.
 - It builds on `Chi2.fisher_information(point)` from this branch: the average
   is that function evaluated on the samples.
 

@@ -932,6 +932,13 @@ class Fit:
                 f"Fit '{self.fit_name}' has {result.n_free} jointly fitted "
                 "coefficients. Operator pulls require one-parameter fits."
             )
+        if self.setting("bayesian_update") is not None:
+            raise ValueError(
+                f"Fit '{self.fit_name}' is a Bayesian update, so its pulls cannot be "
+                "computed. A pull compares chi2 at zero and at the best fit of the "
+                "same likelihood. The best fit of this update was set by the old and "
+                "new data, but the reconstructed chi2 only contains the new data."
+            )
         names = select_params(result.free_parameters, params, context=self.fit_name)
         if not names:
             raise ValueError(f"Fit '{self.fit_name}' has no free coefficients.")

@@ -74,8 +74,8 @@ CONFIG_PATH = pathlib.Path.home() / ".config" / "smefit" / "server.yaml"
 # Read-only credentials for the public server — safe to bundle since they grant read access only.
 _BUNDLED_PUBLIC_SERVER = {
     "webdav_hostname": "https://surfdrive.surf.nl/public.php/webdav/",
-    "webdav_login": "widktYypyLy9b8K",
-    "webdav_password": "Cgt6fePMgK",
+    "webdav_login": "qC9REqbfMaeTwS7",
+    "webdav_password": "VHH4Po-XLE3P2MTKW*YC",
 }
 
 

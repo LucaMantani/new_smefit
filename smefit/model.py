@@ -138,6 +138,27 @@ class EFTModel(BaseModel):
 
         theory_op_index = {op: i for i, op in enumerate(theory.operators)}
 
+        # Theory columns are only read through the RGE rows: a declared
+        # coefficient with predictions but no row has them silently dropped.
+        rows = set(rge_obs_ops)
+        if dropped := sorted(
+            name for name in coeff_names if name in theory_op_index and name not in rows
+        ):
+            where = {
+                name: [th.name for th in theory.theories if name in th.operators]
+                for name in dropped
+            }
+            log.warning(
+                "The theory predictions of the declared coefficients below are "
+                "ignored: the RGE matrix has no row for them, so nothing maps onto "
+                "them at the observable scale. Check they are in the WCxf "
+                "translation table (smefit.wcxf.SMEFIT_TO_WARSAW).\n%s",
+                "\n".join(
+                    f"  {name}: {', '.join(datasets)}"
+                    for name, datasets in where.items()
+                ),
+            )
+
         matched_ops = [op for op in rge_obs_ops if op in theory_op_index]
         if not matched_ops:
             raise ValueError(

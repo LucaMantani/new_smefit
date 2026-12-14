@@ -14,9 +14,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import scipy.stats
+from matplotlib import patheffects
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from matplotlib.markers import MarkerStyle
 from matplotlib.patches import Ellipse, Patch, StepPatch
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from reportengine.figure import figure, figuregen
@@ -26,7 +28,12 @@ from smefit.credible_intervals import bounds_settings
 from smefit.fit_result import Fit, FitNode, FitResult
 from smefit.model import EFTModel
 from smefit.pca import PCA
-from smefit.plot_utils import rescale_exponents, select_params, set_plot_style
+from smefit.plot_utils import (
+    rescale_exponents,
+    select_params,
+    set_plot_style,
+    thin_tick_labels,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +56,23 @@ _HATCH_CYCLE = ("///", "\\\\\\", "---", "|||", "...", "+++", "ooo")
 # the widest down, so each level reads as its own contour; the filled level's
 # outline is solid. As for the hatches, the cycle repeats past its end.
 _LEVEL_LINESTYLE_CYCLE = ("dashed", "dotted", "dashdot")
+
+# The cross marking a best fit is drawn in its fit's colour, on the filled
+# region of that same colour: a thin black outline keeps it readable there. A
+# line marker has no edge of its own, so the outline is a wider black stroke
+# under the line, showing as half the difference of the two widths either side.
+# Both are drawn with projecting caps, which lengthen a line by half its width
+# at each end: the stroke then passes the tips of the cross by as much as it
+# passes its sides, and the outline closes around them.
+_BEST_FIT_LINEWIDTH = 1.5
+_BEST_FIT_CAPSTYLE = "projecting"
+_BEST_FIT_OUTLINE = [
+    patheffects.withStroke(
+        linewidth=_BEST_FIT_LINEWIDTH + 1.0,
+        foreground="black",
+        capstyle=_BEST_FIT_CAPSTYLE,
+    )
+]
 
 
 def _plot_heatmap(
@@ -415,12 +439,15 @@ def _posterior_histograms(
     n_bins: int,
     shared_bins: bool,
     n_cols: int,
+    show_best_fit: bool,
 ) -> Figure:
     """The shared core of :func:`plot_posterior_histograms` and
     :func:`plot_posterior_histograms_comparison`.
 
     One panel per coefficient, on a grid ``n_cols`` wide, every fit drawn in
-    its own colour on every panel it has samples for.
+    its own colour on every panel it has samples for. With ``show_best_fit``
+    its stored best-fit value is marked on those same panels, a dashed line in
+    the fit's colour.
     """
     set_plot_style()
 
@@ -465,6 +492,11 @@ def _posterior_histograms(
         ax.set_visible(False)
 
     colors = [f"C{i}" for i in range(len(fits))]
+    # the value each fit marks, read as its samples are: for a one-at-a-time
+    # fit, each coefficient's own best fit; empty when none is to be marked
+    best_fits = [
+        dict(fit.fit_results.best_fit_point) if show_best_fit else {} for fit in fits
+    ]
     for ax, name in zip(axes, selected):
         drawn = [
             (samples[name], color)
@@ -492,6 +524,12 @@ def _posterior_histograms(
                 linewidth=1.5,
             )
 
+        # after the histograms, so the lines sit above every fit's bars; dashed,
+        # to stay apart from the solid line of a point mass
+        for samples, best, color in zip(per_fit, best_fits, colors):
+            if name in samples and name in best:
+                ax.axvline(float(best[name]), color=color, ls="dashed", lw=1.5)
+
         ax.set_xlabel(latex_label(name))
         # few ticks: at the report font size, more run into the next panel's
         ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
@@ -499,10 +537,18 @@ def _posterior_histograms(
         ax.set_yticks([])
         ax.set_ylim(bottom=0)
 
-    handles = [
+    handles: list[Any] = [
         Patch(facecolor=color, edgecolor=color, alpha=0.5, label=fit.plot_label)
         for color, fit in zip(colors, fits)
     ]
+    if show_best_fit:
+        # in grey, as on the contours: the line means the same for every fit,
+        # and each one is drawn in its fit's colour
+        handles.append(
+            Line2D(
+                [], [], color="grey", ls="dashed", lw=1.5, label=r"$\mathrm{Best\ fit}$"
+            )
+        )
     fig.legend(
         handles=handles,
         loc="outside upper center",
@@ -519,6 +565,7 @@ def plot_posterior_histograms(
     params_to_plot: Sequence | str | None = None,
     n_bins: int = 30,
     n_cols: int = 4,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Plot the marginal posterior of every coefficient of one fit.
 
@@ -545,6 +592,13 @@ def plot_posterior_histograms(
         Number of histogram bins.
     n_cols : int, optional
         Panels per row.
+    show_best_fit : bool, optional
+        Mark the fit's best-fit value with a dashed line in its colour, off by
+        default. It is the point the fit stored: the minimum of the chi2 for
+        an analytic or Hessian fit, the best sample for a sampler, and for a
+        fit run one coefficient at a time the best fit of each coefficient's
+        own fit. It maximises the likelihood, not the 1D marginal drawn, so it
+        need not sit at the peak of the histogram.
 
     Raises
     ------
@@ -553,7 +607,7 @@ def plot_posterior_histograms(
         has.
     """
     return _posterior_histograms(
-        [fit], latex_label, params_to_plot, n_bins, False, n_cols
+        [fit], latex_label, params_to_plot, n_bins, False, n_cols, show_best_fit
     )
 
 
@@ -565,13 +619,15 @@ def plot_posterior_histograms_comparison(
     n_bins: int = 30,
     shared_bins: bool = False,
     n_cols: int = 4,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Overlay the marginal posteriors of several fits, one panel per coefficient.
 
     One figure for the whole ``fits`` list, every fit in its own colour and
     legend-labelled with the ``label`` of its ``fits`` entry (its name
     otherwise). The panels are the union of the fits' coefficients, in order of
-    first appearance; one a fit did not sample just has no histogram from it.
+    first appearance; one a fit did not sample just has no histogram from it,
+    nor best-fit line.
     The histograms are normalised, so fits with different numbers of samples
     compare directly, and a one-at-a-time fit overlays a joint one.
 
@@ -594,7 +650,13 @@ def plot_posterior_histograms_comparison(
         :func:`plot_posterior_histograms` raises.
     """
     return _posterior_histograms(
-        fits, latex_label, params_to_plot, n_bins, shared_bins, n_cols
+        fits,
+        latex_label,
+        params_to_plot,
+        n_bins,
+        shared_bins,
+        n_cols,
+        show_best_fit,
     )
 
 
@@ -617,6 +679,7 @@ def _coefficient_bounds(
     x_min: float | None,
     x_max: float | None,
     rescale_bounds: bool,
+    show_best_fit: bool,
 ) -> Iterator[tuple[Figure, str]]:
     """The shared core of :func:`plot_coefficient_bounds` and
     :func:`plot_coefficient_bounds_comparison`.
@@ -625,7 +688,9 @@ def _coefficient_bounds(
     each is saved under its own suffix. One row per coefficient, top to
     bottom; every fit on its own offset within the row, one colour each; every
     level as a bar of its own width, the widest interval thinnest so the
-    narrower ones read on top of it.
+    narrower ones read on top of it. With ``show_best_fit`` each fit's stored
+    best-fit value is marked on its own offset of every row it has bars on, a
+    dot in its colour.
 
     With ``rescale_bounds`` a row reaching much less far from zero than the
     furthest-reaching one is multiplied by a power of ten, written in its
@@ -644,6 +709,21 @@ def _coefficient_bounds(
     names = list(dict.fromkeys(name for fit in fits for name in fit.bounded_parameters))
     context = ", ".join(fit.fit_name for fit in fits)
     names = select_params(names, params_to_plot, context=context)
+
+    # the value each fit marks, on the rows it has bars on: for a one-at-a-time
+    # fit, each coefficient's own best fit; empty when none is to be marked.
+    # It does not depend on the interval type
+    best_fits: list[dict[str, float]] = []
+    for fit in fits:
+        best_point = fit.fit_results.best_fit_point if show_best_fit else {}
+        bounded = set(fit.bounded_parameters)
+        best_fits.append(
+            {
+                name: float(best_point[name])
+                for name in names
+                if name in bounded and name in best_point
+            }
+        )
 
     for interval_type in interval_types:
         bounds = [
@@ -667,19 +747,24 @@ def _coefficient_bounds(
         widths = np.linspace(1.0, 4.0, len(levels)) if len(levels) > 1 else [2.0]
 
         # one power of ten per row, from everything drawn on it: its fits and
-        # levels share the factor, so they stay comparable within the row. A
+        # levels share the factor, so they stay comparable within the row, and
+        # a marked best fit outside its bars counts too, or it could be scaled
+        # off the axis. A
         # symmetric log axis already answers bounds decades apart, and the two
         # are not combined.
         exponents = [0] * len(names)
         if rescale_bounds and not x_log:
             exponents = rescale_exponents(
                 max(
-                    (
-                        abs(edge)
-                        for per_fit in bounds
-                        for per_level in per_fit.values()
-                        for piece in per_level.get(name, [])
-                        for edge in piece
+                    itertools.chain(
+                        (
+                            abs(edge)
+                            for per_fit in bounds
+                            for per_level in per_fit.values()
+                            for piece in per_level.get(name, [])
+                            for edge in piece
+                        ),
+                        (abs(best[name]) for best in best_fits if name in best),
                     ),
                     default=0.0,
                 )
@@ -696,6 +781,18 @@ def _coefficient_bounds(
                     # posterior is drawn as the disjoint intervals it has
                     for low, high in per_fit[level].get(name, []):
                         ax.hlines(y, low * factor, high * factor, color=color, lw=width)
+                if name in best_fits[fit_idx]:
+                    # above the bars, wider than the thickest, so it reads on
+                    # the bar of its own colour with no outline
+                    ax.plot(
+                        best_fits[fit_idx][name] * factor,
+                        y,
+                        ls="none",
+                        marker="o",
+                        ms=7,
+                        zorder=3,
+                        color=color,
+                    )
 
         ax.axvline(0.0, ls="dashed", color="black", alpha=0.7)
         ax.set_yticks(
@@ -722,6 +819,11 @@ def _coefficient_bounds(
             labels.append(
                 rf"${level:.10g}\%\ \mathrm{{CL}}\ (\mathrm{{{interval_type.upper()}}})$"
             )
+        if show_best_fit:
+            # in grey, like the levels: the dot means the same for every fit,
+            # and each one is drawn in its fit's colour
+            handles.append(Line2D([], [], ls="none", marker="o", ms=7, color="grey"))
+            labels.append(r"$\mathrm{Best\ fit}$")
         ax.legend(
             handles,
             labels,
@@ -746,6 +848,7 @@ def plot_coefficient_bounds(
     x_min: int | float | None = None,
     x_max: int | float | None = None,
     rescale_bounds: bool = True,
+    show_best_fit: bool = False,
 ) -> Iterator[tuple[Figure, str]]:
     """Plot the confidence bounds of one fit, one coefficient per row.
 
@@ -782,9 +885,18 @@ def plot_coefficient_bounds(
         as ``10^2 c``, so that bounds decades apart are all readable on the one
         linear axis. What counts is the largest absolute edge of a row, not the
         width of its intervals: a tight interval far from zero is left alone.
-        One factor per row, shared by every fit and level drawn on it; rows
+        One factor per row, shared by every fit and level drawn on it, a shown
+        best fit included, which also counts in how far the row reaches; rows
         within a decade of the furthest-reaching one are left as they are. On
         by default, and ignored with ``x_log``.
+    show_best_fit : bool, optional
+        Mark the fit's best-fit value with a dot in its colour on its bars,
+        off by default. It is the point the fit stored: the minimum of the
+        chi2 for an analytic or Hessian fit, the best sample for a sampler,
+        and for a fit run one coefficient at a time the best fit of each
+        coefficient's own fit. It maximises the likelihood, not the 1D
+        marginal the intervals come from, so it need not sit at their centre,
+        nor even inside them.
 
     """
     return _coefficient_bounds(
@@ -798,6 +910,7 @@ def plot_coefficient_bounds(
         x_min,
         x_max,
         rescale_bounds,
+        show_best_fit,
     )
 
 
@@ -813,13 +926,14 @@ def plot_coefficient_bounds_comparison(
     x_min: int | float | None = None,
     x_max: int | float | None = None,
     rescale_bounds: bool = True,
+    show_best_fit: bool = False,
 ) -> Iterator[tuple[Figure, str]]:
     """Overlay the confidence bounds of several fits, one coefficient per row.
 
     One figure for the whole ``fits`` list, every fit on its own offset within
     a row and legend-labelled with the ``label`` of its ``fits`` entry (its
     name otherwise). The rows are the union of the fits' coefficients; one a
-    fit did not sample is a gap for that fit. The parameters are those of
+    fit did not sample is a gap for that fit, best-fit dot included. The parameters are those of
     :func:`plot_coefficient_bounds`.
 
     Raises
@@ -839,6 +953,7 @@ def plot_coefficient_bounds_comparison(
         x_min,
         x_max,
         rescale_bounds,
+        show_best_fit,
     )
 
 
@@ -1238,6 +1353,7 @@ def _posterior_contours(
     params_to_plot: Sequence[str] | str | None,
     bounds_levels: float | Sequence[float] | None,
     hatch: bool,
+    show_best_fit: bool,
 ) -> Figure:
     """The shared core of :func:`plot_posterior_contours` and
     :func:`plot_posterior_contours_comparison`.
@@ -1246,7 +1362,9 @@ def _posterior_contours(
     column ``i`` has coefficient ``i`` on the x-axis and ``j`` on the y-axis.
     Every fit is drawn in every panel whose two coefficients it sampled; one it
     did not sample leaves that fit out of the panel. Each fit is drawn in
-    the style its ``fits`` entry sets with ``contours``.
+    the style its ``fits`` entry sets with ``contours``. With
+    ``show_best_fit`` its stored best-fit point is marked on those same
+    panels, a cross in the fit's colour.
     The legend and title go in
     the free upper-right cell, or inside the axes for a single panel.
     """
@@ -1298,11 +1416,31 @@ def _posterior_contours(
         for idx in range(len(fits))
     ]
 
+    # the point each fit marks, over the same coefficients as its samples;
+    # empty when no best fit is to be marked
+    best_fits: list[dict[str, float]] = []
+    for fit, fit_samples in zip(fits, samples):
+        fit_results = fit.fit_results
+        # individual fits were rejected above
+        assert isinstance(fit_results, FitResult)
+        best_point = fit_results.best_fit_point if show_best_fit else {}
+        best_fits.append(
+            {
+                name: float(best_point[name])
+                for name in fit_samples
+                if name in best_point
+            }
+        )
+
     # one range per coefficient, wherever it appears: the pooled samples of
-    # every fit, padded by 10%
+    # every fit, padded by 10%. A marked best fit is pooled with them: a
+    # sampler's best point need not be among the samples it stored
     limits = {}
     for name in names:
-        values = np.concatenate([s[name] for s in samples if name in s])
+        values = np.concatenate(
+            [s[name] for s in samples if name in s]
+            + [[best[name]] for best in best_fits if name in best]
+        )
         low, high = float(values.min()), float(values.max())
         pad = 0.1 * (high - low) if high > low else abs(low) or 1.0
         limits[name] = (low - pad, high + pad)
@@ -1321,9 +1459,14 @@ def _posterior_contours(
     grid = plt.GridSpec(n_cells, n_cols, hspace=0.1, wspace=0.1)
 
     handles: list[tuple[Patch, ...] | None] = [None] * len(fits)
+    # the panels showing each coefficient along x, and along y
+    columns: dict[str, list[Axes]] = {}
+    rows: dict[str, list[Axes]] = {}
     for i, j in itertools.combinations(range(n_par), 2):
         x_name, y_name = names[i], names[j]
         ax = fig.add_subplot(grid[j - 1, i])
+        columns.setdefault(x_name, []).append(ax)
+        rows.setdefault(y_name, []).append(ax)
 
         for idx, fit_samples in enumerate(samples):
             if x_name not in fit_samples or y_name not in fit_samples:
@@ -1337,11 +1480,22 @@ def _posterior_contours(
                 fits[idx].contours,
                 hatches[idx],
             )
+            best = best_fits[idx]
+            if x_name in best and y_name in best:
+                ax.scatter(
+                    best[x_name],
+                    best[y_name],
+                    color=f"C{idx}",
+                    marker="x",
+                    s=50,
+                    linewidths=_BEST_FIT_LINEWIDTH,
+                    capstyle=_BEST_FIT_CAPSTYLE,
+                    path_effects=_BEST_FIT_OUTLINE,
+                    zorder=10,
+                )
 
         ax.set_xlim(*limits[x_name])
         ax.set_ylim(*limits[y_name])
-        ax.locator_params(axis="x", nbins=5)
-        ax.locator_params(axis="y", nbins=6)
         ax.minorticks_on()
         ax.grid(linestyle="dotted", linewidth=0.5)
         ax.tick_params(axis="both", which="major", labelsize=tick_size)
@@ -1355,6 +1509,13 @@ def _posterior_contours(
         else:
             ax.tick_params(axis="y", which="both", labelleft=False)
 
+    # as many ticks as the labels leave room for: a coefficient with a narrow
+    # range has long labels, which a fixed count would run into each other
+    for column in columns.values():
+        thin_tick_labels(column, "x", max_nbins=5)
+    for row in rows.values():
+        thin_tick_labels(row, "y", max_nbins=6)
+
     # a fit every panel left out (it sampled no pair of the selection) has
     # nothing to stand for in the legend
     drawn = [idx for idx, handle in enumerate(handles) if handle is not None]
@@ -1364,12 +1525,29 @@ def _posterior_contours(
     level_handles, level_labels = _level_legend(levels)
     legend_handles += level_handles
     legend_labels += level_labels
+    if show_best_fit:
+        # in grey, like the levels: the cross means the same for every fit,
+        # and each one is drawn in its fit's colour
+        legend_handles.append(
+            Line2D(
+                [],
+                [],
+                color="grey",
+                marker=MarkerStyle("x", capstyle=_BEST_FIT_CAPSTYLE),
+                ls="none",
+                ms=7,
+                mew=_BEST_FIT_LINEWIDTH,
+                path_effects=_BEST_FIT_OUTLINE,
+            )
+        )
+        legend_labels.append(r"$\mathrm{Best\ fit}$")
 
     # the levels are in the legend; the title says which kind they are
     title = r"$\mathrm{2D\ marginalised\ posterior}$"
     if single_panel:
-        # ``ax`` is the one panel: an ordinary plot's legend and title
-        ax.legend(
+        # ``ax`` is the one panel: an ordinary plot's legend and title; the
+        # legend shares it with the best-fit crosses, so it goes above them
+        legend = ax.legend(
             legend_handles,
             legend_labels,
             loc="best",
@@ -1377,6 +1555,7 @@ def _posterior_contours(
             handlelength=2.5,
             framealpha=0.9,
         )
+        legend.set_zorder(11)
         fig.suptitle(title, fontsize=title_size)
     else:
         legend_ax = fig.add_subplot(grid[0, 1:])
@@ -1408,6 +1587,7 @@ def plot_posterior_contours(
     params_to_plot: Sequence | str | None = None,
     bounds_levels: int | float | Sequence | None = None,
     hatch: bool = True,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Plot the pairwise 2D posterior contours of one fit, as a corner plot.
 
@@ -1437,8 +1617,16 @@ def plot_posterior_contours(
     hatch : bool, optional
         Hatch the filled region, one pattern per fit, so it reads in print
         and greyscale. On by default.
+    show_best_fit : bool, optional
+        Mark the fit's best-fit point with a cross in its colour, off by
+        default. It is the point the fit stored: the minimum of the chi2 for
+        an analytic or Hessian fit, the best sample for a sampler. It
+        maximises the likelihood, not the 2D marginal drawn, so it need not
+        sit at the centre of the contours.
     """
-    return _posterior_contours([fit], latex_label, params_to_plot, bounds_levels, hatch)
+    return _posterior_contours(
+        [fit], latex_label, params_to_plot, bounds_levels, hatch, show_best_fit
+    )
 
 
 @figure
@@ -1448,18 +1636,22 @@ def plot_posterior_contours_comparison(
     params_to_plot: Sequence | str | None = None,
     bounds_levels: int | float | Sequence | None = None,
     hatch: bool = True,
+    show_best_fit: bool = False,
 ) -> Figure:
     """Overlay the pairwise 2D posterior contours of several fits.
 
     One figure for the whole ``fits`` list, one colour (and hatch) per fit,
     legend-labelled with the ``label`` of its ``fits`` entry (its name
     otherwise). The coefficients are the union of the fits'; a fit is left
-    out of every panel showing a coefficient it did not sample, and each fit
-    is drawn in the style of its own ``contours``. The
+    out of every panel showing a coefficient it did not sample, its best-fit
+    cross included, and each fit is drawn in the style of its own
+    ``contours``. The
     parameters are those of
     :func:`plot_posterior_contours`.
     """
-    return _posterior_contours(fits, latex_label, params_to_plot, bounds_levels, hatch)
+    return _posterior_contours(
+        fits, latex_label, params_to_plot, bounds_levels, hatch, show_best_fit
+    )
 
 
 def _stairs_band(

@@ -61,6 +61,13 @@ of the actual exceptions raised by the code.
   part is kept. Not an error. With the default `yukawa: top` seeing it for any
   other operator is one; with `yukawa: full` the light-quark masses and the
   CKM matrix break the quark flavour symmetry too, so most operators trigger it.
+- **`The theory predictions of the declared coefficients below are ignored`**
+  (RGE fits only): a declared coefficient has predictions in the listed datasets,
+  but the RGE matrix has no row for it, so those predictions never enter the
+  likelihood. It almost always means the coefficient is missing from the WCxf
+  translation table (`smefit.wcxf.SMEFIT_TO_WARSAW`). The RGE runner then logs
+  `not in the WCxf translation table: treating it as an external coupling` for
+  it too. Add it to the table instead of ignoring the warning.
 - **A run produced no `fit_results.json`**: expected when `actions_:` contains
   only table/figure actions (Fisher, `chi2_scan_table`, `mass_scan_table`) —
   results are under `tables/` and `figures/`, not in a fit result file.

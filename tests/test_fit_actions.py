@@ -76,7 +76,7 @@ def test_individual_fits_action(action, tmp_path):
 
     MockGroup.assert_called_once_with(results)
     mock_group.print_summary.assert_called_once()
-    mock_group.write_results.assert_called_once_with(tmp_path)
+    mock_group.write.assert_called_once_with(tmp_path)
     # one manifest for the whole group, at the top of the fit directory
     write_manifest.assert_called_once_with(tmp_path)
 

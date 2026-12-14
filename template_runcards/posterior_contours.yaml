@@ -22,6 +22,9 @@ bounds_levels: [68, 95]
 # (default: true)
 # hatch: false
 
+# mark each fit's best-fit point with a cross in its colour (default: false)
+show_best_fit: True
+
 # The comparison overlays every fit in one figure, one colour and hatch each; a
 # fit is left out of the panels of a coefficient it did not sample.
 # `with fits` opens a section per fit, each with its own figure.

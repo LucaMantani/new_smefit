@@ -352,7 +352,7 @@ def test_an_individual_fit_is_refused(
             )
             for name, value in _BEST_FIT.items()
         ]
-    ).write_summary(fit_dir)
+    ).write(fit_dir)
     fits = [{"name": "my_fit", "path": str(tmp_path)}]
 
     with pytest.raises(ConfigError, match="individual fits"):

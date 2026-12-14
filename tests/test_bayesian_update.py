@@ -597,7 +597,7 @@ def test_build_individual_fit_raises(tmp_path):
     fit_dir.mkdir()
     (fit_dir / "input").mkdir()
 
-    # The summary payload of FitResultGroup.write_summary: a chi2 per coefficient.
+    # The summary payload of FitResultGroup.write: a chi2 per coefficient.
     summary = {
         "free_parameters": ["OpA", "OpB"],
         "num_data": 5,

@@ -15,6 +15,7 @@ Exit codes: 0 = valid, 1 = errors found, 2 = cannot read input.
 import argparse
 import ast
 import json
+import math
 import re
 import subprocess
 import sys
@@ -347,6 +348,15 @@ def _is_positive_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
+def _is_non_negative_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
 def check_datasets(runcard, keys, rep, resolver):
     operators = set()  # union of operator keys across the selected datasets/orders
     datasets = runcard.get("datasets")
@@ -392,6 +402,22 @@ def check_datasets(runcard, keys, rep, resolver):
         cut = entry.get("max_scale")
         if cut is not None and not _is_positive_number(cut):
             rep.error(f"{label}: max_scale must be a positive number (GeV) or null")
+        scale = entry.get("unc_scale")
+        if scale is not None:
+            if not isinstance(scale, dict):
+                rep.error(f"{label}: unc_scale must be a mapping {{stat, syst, th}}")
+            else:
+                for k, v in scale.items():
+                    if k not in ("stat", "syst", "th"):
+                        rep.error(
+                            f"{label}: unknown unc_scale key '{k}' "
+                            "(known: stat, syst, th)"
+                        )
+                    elif not _is_non_negative_number(v):
+                        rep.error(
+                            f"{label}: unc_scale.{k} must be a non-negative number, "
+                            f"got {v!r}"
+                        )
         if data_dir and not (data_dir / f"{name}.yaml").exists():
             rep.error(f"{label}: no commondata file {data_dir / (name + '.yaml')}")
         if theory_dir:

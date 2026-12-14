@@ -23,15 +23,15 @@ code and kept in sync by CI:
 ## Workflow
 
 1. **Start from a template** in `templates/` — one per fit type
-   (`analytical_fit.yaml`, `ultranest_fit.yaml`, `blackjax_ns_fit.yaml`,
-   `blackjax_nuts_fit.yaml`, `blackjax_individual_fit.yaml`,
-   `hessian_fit.yaml`), `mass_scan.yaml` for a scan evaluating the chi2 on a
-   grid instead, plus the runcards that fit nothing: `projections.yaml`,
-   `time_likelihood.yaml`, `report.yaml`, `posterior_correlations.yaml`,
-   `posterior_histograms.yaml` and `coefficient_bounds_table.yaml` (the last
-   three report on fits already on
-   disk — they need no `datasets` or `coefficients` at all, so steps 2–5 do
-   not apply to them). Do not write a runcard from scratch. The 1D chi2 scan
+   (`analytical_fit.yaml`, `hessian_fit.yaml`, `ultranest_fit.yaml`, which
+   also shows the `max_scale` cuts, and `blackjax_fit.yaml`, which covers both
+   BlackJAX algorithms and the one-coefficient-at-a-time fits; the last two
+   also offer `chi2_timing`), `mass_scan.yaml` for a scan evaluating the chi2
+   on a grid instead, plus the runcards that fit nothing: `projections.yaml`,
+   `report_pre_fit.yaml` (which also runs the PCA) and `report_post_fit.yaml` (the last
+   one holds every report on fits already on disk: delete the sections you do
+   not need. It needs no `datasets` or `coefficients` at all, so steps 2–5 do
+   not apply to it). Do not write a runcard from scratch. The 1D chi2 scan
    has no template of its own: start from `mass_scan.yaml` and follow the
    recipe in `recipes.md`.
    Take the **structure** from them — settings blocks, key names, which blocks

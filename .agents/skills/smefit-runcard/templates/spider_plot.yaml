@@ -1,0 +1,52 @@
+# AUTO-COPIED from template_runcards/spider_plot.yaml by scripts/generate_skill_reference.py
+# — edit the original and regenerate; do not edit this copy.
+#
+# These are the repo's smoke-test runcards, so the settings blocks and the
+# overall shape are authoritative, but the PHYSICS CONTENT is placeholder:
+# the `datasets`, `coefficients` (especially any `expr` constraints) and
+# `external_chi2` entries are illustrative and must be replaced with ones
+# chosen for the analysis at hand — do not carry them over verbatim.
+# Spider plot of how much fits that have already been run shrink the bounds of
+# a baseline fit: no fit is run here, the posterior samples are read back from
+# each fit's fit_results.json. One spoke per coefficient; along it, for every
+# fit but the baseline, the width of its credible region divided by the
+# baseline's (1, the outer circle, is no improvement).
+fits:
+  - {name: analytical_fit, path: '.', label: '$\mathrm{Analytic}$'}
+  - {name: ultranest_fit, path: '.', label: '$\mathrm{UltraNest}$'}
+
+# the fits entry the others are compared with (default: the first one); it is
+# not drawn itself
+spider_baseline: analytical_fit
+
+# confidence levels, in percent (default: 68 and 95) and credible intervals,
+# eti (default) and/or hdi — the same keys the bounds plots and tables read.
+# One figure per level and type, saved with the suffix <level>_<type>
+bounds_levels: 95
+interval_types: eti
+
+# spokes are grouped by the built-in operator classes of
+# smefit/coefficient_classes.py. List coefficients under a class to move them
+# there; a new class name creates a new class. Here the Yukawa operators get
+# a class of their own
+coefficient_classes:
+  Yukawa: [Ocp, Obp, Otp, Omup, Otap]
+
+# restrict the spokes to these coefficients
+# params_to_plot: [OpD, OpWB]
+
+# radial axis: log scale by default, the centre a power of ten below the
+# smallest ratio and the outer circle at 1 unless some fit is worse
+# spider_log: false
+# spider_rmin: 0.001
+# spider_rmax: 1.0
+# spider_radial_lines: [0.001, 0.01, 0.1, 0.5]
+spider_title: '$\mathrm{Ratio\ of\ uncertainties\ to\ the\ analytic\ fit}$'
+
+template_text: |
+    Spider plot
+    ===========
+    {@plot_spider@}
+
+actions_:
+  - report(main=True)

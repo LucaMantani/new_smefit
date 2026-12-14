@@ -187,3 +187,29 @@ def test_explicit_node_parameters_accept_explicit_node():
         and not isinstance(node, param.annotation)
     ]
     assert not bad, f"annotations rejecting the ExplicitNode: {bad}"
+
+
+def test_rejected_actions_leave_existing_output_untouched(tmp_path):
+    """A runcard rejected for its actions_ must fail before the output folder
+    is initialised: otherwise it overwrites input/runcard.yaml of the fit
+    already there, which would no longer match that fit's results."""
+    output = tmp_path / "existing_fit"
+    (output / "input").mkdir(parents=True)
+    original = "actions_:\n- run_analytic_fit\n"
+    (output / "input" / "runcard.yaml").write_text(original)
+
+    runcard = tmp_path / "two_fits.yaml"
+    runcard.write_text("actions_:\n- run_analytic_fit\n- run_hessian_fit\n")
+
+    # App.init would also set the global log level, excepthook and plot style,
+    # leaking into later tests: set up only what App.run needs.
+    app = smefitApp()
+    app.args = app.get_commandline_arguments([str(runcard), "-o", str(output)])
+    app.environment = app.make_environment(app.args)
+    app.init_providers(app.args)
+    with pytest.raises(SystemExit) as exc:
+        app.run()
+
+    assert exc.value.code == 1
+    assert (output / "input" / "runcard.yaml").read_text() == original
+    assert not (output / "figures").exists()

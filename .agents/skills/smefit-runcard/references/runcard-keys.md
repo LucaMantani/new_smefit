@@ -51,7 +51,10 @@ and then use them in runcards the same way:
 Notes:
 
 - `datasets` is a list of entries `{name, order, theory_cov (optional, default
-  'current'), stat_unc / syst_unc (optional, 'current' or 'zero'), group
+  'current'; `zero` drops the theory covmat without reading the file), unc_scale
+  (optional mapping `{stat, syst, th}` of non-negative factors, default 1,
+  that multiply the dataset's uncertainties, so 0 switches one off; the theory
+  covmat is multiplied by the square of `th`), group
   (optional, for report/Fisher aggregation), max_scale (optional, GeV: drops
   the points whose theory-file scale is above it; overrides the global
   `max_scale` for that dataset, `null` exempts it)}`.

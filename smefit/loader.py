@@ -18,6 +18,46 @@ from smefit.utils import ensure_list
 
 log = logging.getLogger(__name__)
 
+UNC_SCALE_KEYS = ("stat", "syst", "th")
+
+
+def unc_scale(dataset_dict: Mapping[str, Any]) -> dict[str, float]:
+    """Read the optional ``unc_scale`` block of a runcard ``datasets`` entry.
+
+    It maps ``stat``, ``syst`` and ``th`` (theory) to the factor each uncertainty
+    of the dataset is multiplied by; a component left out keeps factor 1. The
+    factors rescale uncertainties, not variances, so the theory covariance
+    matrix is multiplied by the square of its factor.
+    """
+    name = dataset_dict["name"]
+    block = dataset_dict.get("unc_scale") or {}
+    if not isinstance(block, Mapping):
+        raise ValueError(
+            f"{name}: unc_scale must be a mapping with keys among "
+            f"{list(UNC_SCALE_KEYS)}, got {block!r}"
+        )
+    unknown = set(block) - set(UNC_SCALE_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{name}: unknown unc_scale keys {sorted(unknown)}; "
+            f"allowed keys are {list(UNC_SCALE_KEYS)}"
+        )
+    factors = {}
+    for key in UNC_SCALE_KEYS:
+        value = block.get(key, 1.0)
+        # bool is an int: reject it explicitly, True is not a scale factor
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not np.isfinite(value)
+            or value < 0
+        ):
+            raise ValueError(
+                f"{name}: unc_scale.{key} must be a non-negative number, got {value!r}"
+            )
+        factors[key] = float(value)
+    return factors
+
 
 def load_dataset(
     data_path: pathlib.Path,
@@ -33,16 +73,7 @@ def load_dataset(
 
     log.info("Loading dataset %s", dataset_name)
 
-    stat_unc_type = dataset_dict.get("stat_unc", "current")
-    syst_unc_type = dataset_dict.get("syst_unc", "current")
-    for unc_type, unc_name in [
-        (stat_unc_type, "stat_unc"),
-        (syst_unc_type, "syst_unc"),
-    ]:
-        if unc_type not in ("current", "zero"):
-            raise ValueError(
-                f"{dataset_name}: {unc_name} must be 'current' or 'zero', got {unc_type!r}"
-            )
+    factors = unc_scale(dataset_dict)
 
     with open(dataset_path) as file:
         dataset = yaml.safe_load(file)
@@ -63,20 +94,16 @@ def load_dataset(
         # interpret as n_sys systematics for one datapoint
         syst_err = syst_err[:, None]  # (n_sys, 1)
 
-    if stat_unc_type == "zero":
-        # explicitly opt out of the statistical uncertainty for this dataset
-        stat_err = np.zeros_like(stat_err)
-        log.warning(
-            "Statistical uncertainty explicitly set to zero for dataset %s",
-            dataset_name,
-        )
-    if syst_unc_type == "zero":
-        # explicitly opt out of the systematic uncertainties for this dataset
-        syst_err = np.zeros_like(syst_err)
-        log.warning(
-            "Systematic uncertainties explicitly set to zero for dataset %s",
-            dataset_name,
-        )
+    for key, label in [("stat", "Statistical"), ("syst", "Systematic")]:
+        if factors[key] != 1.0:
+            log.warning(
+                "%s uncertainties of dataset %s rescaled by a factor %g",
+                label,
+                dataset_name,
+                factors[key],
+            )
+    stat_err = stat_err * factors["stat"]
+    syst_err = syst_err * factors["syst"]
 
     for arr, label in [
         (central_values, "data_central"),
@@ -152,6 +179,7 @@ def load_theory(
     dataset_name = dataset_dict["name"]
     order = dataset_dict["order"]
     th_cov_type = dataset_dict.get("theory_cov", "current")
+    th_factor = unc_scale(dataset_dict)["th"]
     theory_file = theory_path / f"{dataset_name}.json"
     if not theory_file.exists():
         raise FileNotFoundError(
@@ -191,6 +219,14 @@ def load_theory(
                 f"Theory covariance type {th_cov_type} not found for dataset {dataset_name}"
             )
         sm_covmat = np.array(theory_data[f"theory_cov_{th_cov_type}"])
+    if th_factor != 1.0:
+        # the factor rescales the uncertainties, hence the covmat by its square
+        log.warning(
+            "Theory uncertainties of dataset %s rescaled by a factor %g",
+            dataset_name,
+            th_factor,
+        )
+        sm_covmat = sm_covmat * th_factor**2
     scales = np.array(theory_data["scales"])
     eft_pred = theory_data[order]
 

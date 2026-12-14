@@ -185,6 +185,54 @@ view_report my_report --server private
 
 ---
 
+## Share reports as links
+
+Reports on the **public** server are mirrored to a website, so you can share a
+link instead of asking people to download the report:
+
+- index of all reports: <https://eliehammou.github.io/smefit_report_server/>
+- one report: `https://eliehammou.github.io/smefit_report_server/<report_name>/`
+
+The site is rebuilt from the server by a GitHub Actions workflow in the
+[`smefit_report_server`](https://github.com/ElieHammou/smefit_report_server)
+repository. The workflow runs every hour and skips the rebuild when nothing
+changed, so a new upload appears within the hour. To publish one right away,
+start the workflow by hand (this needs access to that repository):
+
+```bash
+gh workflow run deploy.yml -R ElieHammou/smefit_report_server
+```
+
+or use **Actions → Deploy reports → Run workflow** on GitHub. Allow a minute for
+the deploy, and up to ~10 minutes for GitHub's cache to serve the new pages.
+
+The website is **public**: anyone with a link can open a report. Only reports on
+the public server are mirrored; the private server is not.
+
+### Building the site yourself
+
+`smefit_report_website` is what the workflow runs. Use it to preview the site
+locally:
+
+```bash
+# Build the site from the public server into ./site (must be empty or absent)
+smefit_report_website --out site --server public
+
+# Browse it at http://localhost:8000 (Ctrl+C to stop)
+python -m http.server -d site
+
+# Print only the fingerprint of the server's report registry
+smefit_report_website --fingerprint --server public
+```
+
+Each report keeps only what a browser needs (html, css, js, images, csv and
+pdf). The index page lists every report in the registry, newest first, with
+its date, uploader, project and comment. A report that cannot be published
+(missing archive, no `index.html`, unsafe archive contents) is listed as
+unavailable instead of failing the build.
+
+---
+
 ## misc/ — free-form storage (team members only)
 
 The `misc/` folder has no assumed structure. Files can be stored at any path inside it.

@@ -9,7 +9,7 @@ RESOURCE_TYPE must be one of: fit, report, rge.
 
 LOCAL_PATH is the directory where the resource will be saved (defaults to .).
 
-Use --view with 'report' to open the report in a browser after downloading.
+Use -v/--view with 'report' to open the report in a browser after downloading.
 Use 'smefit_ls RESOURCE_TYPE' to see what is available on the server.
 """
 
@@ -45,6 +45,7 @@ def main():
         help="Local directory where the resource will be saved. Defaults to ./.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -54,6 +55,7 @@ def main():
         ),
     )
     parser.add_argument(
+        "-v",
         "--view",
         action="store_true",
         help="Open the report in a browser after downloading. Only valid for resource_type 'report'.",

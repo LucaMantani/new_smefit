@@ -9,7 +9,12 @@ Two servers are available: `public` and `private`.
 - Private credentials configured → **private server** used by default.
 - No credentials → **public server** (bundled read-only access, no setup needed).
 
-Use `--server public` or `--server private` to override explicitly.
+Use `--server public` or `--server private` (`-s`) to override explicitly.
+
+**Options are spelled the same in every command**, with the same short form:
+`-s/--server`, `-p/--project`, `-l/--local`, `-c/--comment` (the comment text;
+`smefit_ls -c/--comments` shows comments), `-f/--force`, `-v/--view` (`smefit_get`).
+`smefit_ls` adds its own filters: `-u/--user`, `-g/--grep`, `-n/--last`, `-t/--type`.
 
 ---
 
@@ -129,8 +134,8 @@ Every option has a short form: `-s/--server`, `-p/--project`, `-u/--user`, `-g/-
 # Upload a fit — prompts for an optional comment, then project selection
 smefit_upload fit my_fit
 
-# Pass a comment directly with -m to skip the interactive prompt
-smefit_upload fit my_fit -m "baseline run, no RGE"
+# Pass a comment directly with -c to skip the interactive prompt
+smefit_upload fit my_fit -c "baseline run, no RGE"
 
 # Upload from a specific local path
 smefit_upload fit my_fit /path/to/my_fit
@@ -252,7 +257,7 @@ entry (date, deleter, comment, original metadata) is written to `bin/registry_bi
 smefit_rm fit my_fit
 
 # Provide comment inline to skip the prompt
-smefit_rm fit my_fit -m "superseded by v2"
+smefit_rm fit my_fit -c "superseded by v2"
 
 # Move multiple resources to bin at once (same comment applied to all)
 smefit_rm fit fit_a fit_b fit_c

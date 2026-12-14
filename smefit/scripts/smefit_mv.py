@@ -37,12 +37,13 @@ def main():
         help="New name for the resource (optional if --comment is given).",
     )
     parser.add_argument(
-        "--comment",
         "-c",
+        "--comment",
         default=None,
         help="New comment to associate with the resource.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

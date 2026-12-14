@@ -1,0 +1,128 @@
+"""Tests for the ``smefit_ls`` CLI: the Comment column is shown only on request."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+import pathlib
+import types
+from collections.abc import Iterator
+
+import pytest
+
+from smefit import paths, server_utils
+
+COMMENT = "a comment only -c shows"
+
+REGISTRY = {
+    "fits": {
+        "fit_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT},
+        "fit_b": {"created_at": "2026-01-02T00:00:00"},
+    },
+    "reports": {"rep_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT}},
+    "projects": [],
+}
+MISC_REGISTRY = {"file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT}}
+BIN_REGISTRY = {
+    "fit/old": {
+        "resource_type": "fit",
+        "resource_name": "old",
+        "deleted_at": "2026-01-01T00:00:00",
+        "comment": COMMENT,
+    }
+}
+
+
+class FakeDownloader:
+    """Stands in for ``server_utils.Downloader``, serving the registries above."""
+
+    def __init__(self, server: str | None = None) -> None:
+        pass
+
+    def get_registry(self) -> dict:
+        return json.loads(json.dumps(REGISTRY))
+
+    def get_misc_registry(self) -> dict:
+        return dict(MISC_REGISTRY)
+
+    def get_bin_registry(self) -> dict:
+        return dict(BIN_REGISTRY)
+
+    def list_resources(self, resource_type: str) -> list[str]:
+        return {"fit": ["fit_a", "fit_b"], "misc": ["file.pkl"]}[resource_type]
+
+
+@pytest.fixture
+def smefit_ls(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
+    """The script module, with the server faked and the root logger restored."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    monkeypatch.setattr(server_utils, "Downloader", FakeDownloader)
+    yield importlib.import_module("smefit.scripts.smefit_ls")
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def run(
+    module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *args: str,
+) -> str:
+    monkeypatch.setattr("sys.argv", ["smefit_ls", *args])
+    module.main()
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("resource_type", ["registry", "fit", "report", "misc", "bin"])
+def test_comments_hidden_by_default(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    resource_type: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, resource_type)
+    assert "Comment" not in out
+    assert COMMENT not in out
+
+
+@pytest.mark.parametrize("flag", ["-c", "--comments"])
+@pytest.mark.parametrize("resource_type", ["registry", "fit", "report", "misc", "bin"])
+def test_comments_shown_on_request(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    resource_type: str,
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, resource_type, flag)
+    assert "Comment" in out
+    assert COMMENT in out
+
+
+@pytest.mark.parametrize("resource_type", ["registry", "fit", "report"])
+def test_local_registry_follows_the_flag(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: pathlib.Path,
+    resource_type: str,
+) -> None:
+    (tmp_path / server_utils.LOCAL_RESULTS_REGISTRY).write_text(json.dumps(REGISTRY))
+    monkeypatch.setattr(paths, "get_local_results_dir", lambda: tmp_path)
+
+    hidden = run(smefit_ls, monkeypatch, capsys, resource_type, "--local")
+    shown = run(smefit_ls, monkeypatch, capsys, resource_type, "--local", "-c")
+    assert COMMENT not in hidden
+    assert COMMENT in shown
+
+
+def test_flag_without_any_comment_adds_no_column(
+    smefit_ls: types.ModuleType,
+) -> None:
+    headers, plain, _ = smefit_ls._fit_rows(
+        {"fit_b": REGISTRY["fits"]["fit_b"]}, show_comments=True
+    )
+    assert "Comment" not in headers
+    assert all(len(row) == len(headers) for row in plain)

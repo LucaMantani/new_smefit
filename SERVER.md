@@ -83,6 +83,9 @@ smefit_ls bin --type fit   # filter by resource type: fit, report, or misc
 # Filter fits/reports/registry by project label
 smefit_ls fit --project linear_fits
 
+# Show the comment column (hidden by default); works with every resource type and --local
+smefit_ls fit -c
+
 # Target a specific server
 smefit_ls registry --server public
 ```
@@ -130,7 +133,7 @@ smefit_upload misc output.pkl
 smefit_upload misc results/run1/output.pkl /local/path/output.pkl
 ```
 
-The comment is stored in the registry and shown in `smefit_ls` output.
+The comment is stored in the registry and shown by `smefit_ls -c`.
 After the comment prompt, you are shown the project list and can pick one by number
 (press Enter to skip). Use `--project NAME` to assign a project non-interactively.
 

@@ -128,7 +128,7 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 
 1. Add to the `entry` dict in `Uploader.upload()`.
 2. Add to `sync_registry()` if it should survive a resync (preserve from old registry).
-3. Update `_fit_rows` / `_report_rows` in `smefit_ls.py` — show column only when at least one resource has it set.
+3. Update `_fit_rows` / `_report_rows` in `smefit_ls.py` — show column only when at least one resource has it set. The Comment column is the exception: it is also gated on `-c/--comments` (the `show_comments` argument of every `_*_rows` builder), so long comments don't widen the table by default.
 4. Document in `SERVER.md`.
 
 ## How to add a new CLI command

@@ -1,7 +1,7 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project NAME]
+    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project NAME] [-c]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -13,6 +13,8 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
 
 Use --project NAME to restrict the output to resources belonging to that project.
 If the name does not match any known project, an interactive list is shown instead.
+
+Comments are hidden by default; use -c/--comments to show them.
 
 The server is auto-detected: private if credentials are configured, else public.
 """
@@ -110,8 +112,8 @@ def _table(title: str, headers: list, plain_rows: list, colored_rows: list) -> N
 # ---------------------------------------------------------------------------
 
 
-def _fit_rows(fits: dict):
-    has_comment = any(m.get("comment") for m in fits.values())
+def _fit_rows(fits: dict, show_comments: bool = False):
+    has_comment = show_comments and any(m.get("comment") for m in fits.values())
     has_project = any(m.get("project") for m in fits.values())
     headers = ["Name", "Date", "RGE", "Uploaded by"]
     if has_project:
@@ -141,8 +143,8 @@ def _fit_rows(fits: dict):
     return headers, plain, colored
 
 
-def _report_rows(reports: dict):
-    has_comment = any(m.get("comment") for m in reports.values())
+def _report_rows(reports: dict, show_comments: bool = False):
+    has_comment = show_comments and any(m.get("comment") for m in reports.values())
     has_project = any(m.get("project") for m in reports.values())
     headers = ["Name", "Date", "Uploaded by"]
     if has_project:
@@ -170,8 +172,10 @@ def _report_rows(reports: dict):
     return headers, plain, colored
 
 
-def _misc_rows(entries: list, misc_reg: dict):
-    has_comment = any(misc_reg.get(e, {}).get("comment") for e in entries)
+def _misc_rows(entries: list, misc_reg: dict, show_comments: bool = False):
+    has_comment = show_comments and any(
+        misc_reg.get(e, {}).get("comment") for e in entries
+    )
     headers = ["Path", "Date", "Uploaded by"]
     if has_comment:
         headers.append("Comment")
@@ -197,8 +201,8 @@ def _misc_rows(entries: list, misc_reg: dict):
     return headers, plain, colored
 
 
-def _bin_rows(bin_reg: dict):
-    has_comment = any(e.get("comment") for e in bin_reg.values())
+def _bin_rows(bin_reg: dict, show_comments: bool = False):
+    has_comment = show_comments and any(e.get("comment") for e in bin_reg.values())
     headers = ["Type", "Name", "Deleted at", "Deleted by"]
     if has_comment:
         headers.append("Comment")
@@ -322,18 +326,26 @@ def _main_local(args) -> None:
             rge_fits = {k: v for k, v in fits.items() if v.get("has_rge")}
             _table(
                 f"Local fits with rge_matrix.pkl ({len(rge_fits)}){title_suffix}",
-                *_fit_rows(rge_fits),
+                *_fit_rows(rge_fits, args.comments),
             )
         elif resource_type == "fit":
-            _table(f"Local fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
+            _table(
+                f"Local fits ({len(fits)}){title_suffix}",
+                *_fit_rows(fits, args.comments),
+            )
         elif resource_type == "report":
             _table(
-                f"Local reports ({len(reports)}){title_suffix}", *_report_rows(reports)
+                f"Local reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
             )
         else:
-            _table(f"Local fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
             _table(
-                f"Local reports ({len(reports)}){title_suffix}", *_report_rows(reports)
+                f"Local fits ({len(fits)}){title_suffix}",
+                *_fit_rows(fits, args.comments),
+            )
+            _table(
+                f"Local reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
             )
             if not project_filter:
                 projects = sorted(registry.get("projects", []))
@@ -381,6 +393,12 @@ def main():
         default=None,
         metavar="NAME",
         help="Restrict output to resources belonging to this project.",
+    )
+    parser.add_argument(
+        "-c",
+        "--comments",
+        action="store_true",
+        help="Show the Comment column (hidden by default).",
     )
     parser.add_argument(
         "--type",
@@ -434,8 +452,11 @@ def main():
             registry = downloader.get_registry()
             fits = _filter_fits(registry.get("fits", {}))
             reports = _filter_reports(registry.get("reports", {}))
-            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
-            _table(f"Reports ({len(reports)}){title_suffix}", *_report_rows(reports))
+            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
+            _table(
+                f"Reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
+            )
             if not project_filter:
                 projects = sorted(registry.get("projects", []))
                 print(f"\n  {_header(f'Projects ({len(projects)})')}")
@@ -453,7 +474,7 @@ def main():
             )
             _table(
                 f"Fits with rge_matrix.pkl ({len(rge_fits)}){title_suffix}",
-                *_fit_rows(rge_fits),
+                *_fit_rows(rge_fits, args.comments),
             )
             print()
 
@@ -463,7 +484,7 @@ def main():
             fits = _filter_fits(
                 {r: registry["fits"][r] for r in resources if r in registry["fits"]}
             )
-            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
+            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
             if not project_filter:
                 for r in resources:
                     if r not in registry["fits"]:
@@ -473,13 +494,19 @@ def main():
         elif args.resource_type == "report":
             registry = downloader.get_registry()
             reports = _filter_reports(registry.get("reports", {}))
-            _table(f"Reports ({len(reports)}){title_suffix}", *_report_rows(reports))
+            _table(
+                f"Reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
+            )
             print()
 
         elif args.resource_type == "misc":
             entries = downloader.list_resources("misc")
             misc_reg = downloader.get_misc_registry()
-            _table(f"misc/ ({len(entries)} entries)", *_misc_rows(entries, misc_reg))
+            _table(
+                f"misc/ ({len(entries)} entries)",
+                *_misc_rows(entries, misc_reg, args.comments),
+            )
             print()
 
         elif args.resource_type == "bin":
@@ -491,7 +518,10 @@ def main():
                     if v.get("resource_type") == args.bin_type
                 }
             type_suffix = f" [{args.bin_type}]" if args.bin_type else ""
-            _table(f"Bin ({len(bin_reg)} entries){type_suffix}", *_bin_rows(bin_reg))
+            _table(
+                f"Bin ({len(bin_reg)} entries){type_suffix}",
+                *_bin_rows(bin_reg, args.comments),
+            )
             print()
 
     except ServerError as e:

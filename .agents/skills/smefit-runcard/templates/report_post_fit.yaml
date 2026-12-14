@@ -26,7 +26,8 @@
 # The fits
 # ---------------------------------------------------------------------------
 # name:     the fit directory
-# path:     path to the directory. Default:smefit_results/fits, and downloaded from the server if missing
+# path:     path to the directory. Default: smefit_results/fits, and downloaded
+#           from the server if missing
 # label:    Fit name to be shown in labels.
 # contours: how its 2D contours are drawn. kde (default) follows the samples;
 #           gaussian draws ellipses, only right for a Gaussian posterior
@@ -37,7 +38,8 @@ fits:
 # The one fit whose datasets are written by `write_dataset_table` (see `actions_` below).
 fit: {name: ultranest_fit, path: '.'}
 
-# Each fit bring its own datasets, coefficients, paths or covariance flags here: each fit
+# Do not set datasets, coefficients, paths or covariance flags here: each fit
+# brings its own.
 
 # ---------------------------------------------------------------------------
 # Options
@@ -239,7 +241,6 @@ template_text: |
     {@with fits::fitcontext@}
     {@fit@}
     ---------
-
 
     ### Datasets
 

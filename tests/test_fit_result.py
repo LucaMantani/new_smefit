@@ -1053,6 +1053,12 @@ def test_coefficient_pulls_refuse_a_different_basis():
         fit.coefficient_pulls(["PC1"])
 
 
+def test_coefficient_pulls_refuse_a_fit_without_free_coefficients():
+    fit = Fit(FitResultGroup([]), "empty", fit_runcard={"coefficients": {}})
+    with pytest.raises(ValueError, match="no free coefficients"):
+        fit.coefficient_pulls()
+
+
 @pytest.mark.parametrize(
     ("best_chi2", "error"),
     [(float("nan"), "non-finite"), (4.0, "exceeds chi2 at zero"), (1.0 + 1e-7, None)],

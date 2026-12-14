@@ -946,7 +946,7 @@ class Fit:
         if isinstance(result, FitResultGroup):
             # Share the data and covariance nodes across the selected individual fits.
             runcard["params_to_plot"] = names
-            likelihoods = smefitAPI.individual_chi2s(**runcard)
+            likelihoods = smefitAPI.pull_individual_chi2s(**runcard)
         else:
             likelihoods = [smefitAPI.chi2(**runcard)]
 

@@ -222,6 +222,44 @@ def test_bare_project_cancelled_prints_no_table(
     assert "fit_b" not in out
 
 
+@pytest.mark.parametrize("local", [False, True])
+def test_interrupting_the_project_list_exits_cleanly(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    local_registry: None,
+    local: bool,
+) -> None:
+    """Ctrl-C at the prompt ends the command, without a traceback."""
+
+    def interrupt(prompt: str = "") -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interrupt)
+    with pytest.raises(SystemExit) as exc:
+        run(smefit_ls, monkeypatch, capsys, "fit", "-p", *["-l"] * local)
+    assert exc.value.code == 1
+    assert "Interrupted by user." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("resource_type", ["misc", "bin"])
+@pytest.mark.parametrize("project", [[], ["alpha"]])
+def test_project_is_rejected_without_projects(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: list[str],
+    resource_type: str,
+    project: list[str],
+) -> None:
+    """misc and bin have no projects: -p is an error, not a prompt."""
+    with pytest.raises(SystemExit) as exc:
+        run(smefit_ls, monkeypatch, capsys, resource_type, "-p", *project)
+    assert exc.value.code == 2
+    assert "does not apply" in capsys.readouterr().err
+    assert FakeDownloader.servers == []
+
+
 def test_named_project_needs_no_prompt(
     smefit_ls: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,

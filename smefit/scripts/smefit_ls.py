@@ -14,7 +14,8 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
 
 Use -p/--project NAME to restrict the output to resources belonging to that project.
 Use -p alone, or a name that does not match any known project, to choose
-one from an interactive list instead.
+one from an interactive list instead. Not available for misc and bin, which
+have no projects.
 
 Use -u/--user NAME to show only resources uploaded by NAME (in the bin: deleted
 by NAME), ignoring case.
@@ -532,9 +533,15 @@ def main():
         ),
     )
     args = parser.parse_args()
+    if args.project is not None and args.resource_type in ("misc", "bin"):
+        parser.error(f"-p/--project does not apply to '{args.resource_type}'.")
 
     if args.local:
-        _main_local(args)
+        try:
+            _main_local(args)
+        except KeyboardInterrupt:
+            print("\nInterrupted by user.", file=sys.stderr)
+            sys.exit(1)
         return
 
     from smefit.server_utils import Downloader, ServerError

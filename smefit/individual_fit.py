@@ -140,6 +140,7 @@ def individual_hessian_fit(
 # collect instances — reportengine auto-discovers these at module level
 # ---------------------------------------------------------------------------
 
+individual_chi2s = collect("individual_chi2", ("pull_coefficients",))
 individual_analytic_fits = collect(
     "individual_analytic_fit", ("individual_fit_coefficients",)
 )

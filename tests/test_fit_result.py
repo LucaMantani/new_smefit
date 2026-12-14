@@ -1015,6 +1015,66 @@ def test_group_samples_is_none_when_no_fit_kept_any():
     assert FitResultGroup([result]).samples is None
 
 
+@pytest.mark.parametrize("individual", [False, True])
+def test_coefficient_pulls_use_the_original_one_parameter_model(
+    fixtures_data_path, fixtures_theory_path, individual
+):
+    # OpB contributes 0.5 units along OpA to the full likelihood. Individual
+    # fits drop an expression that does not depend on the target coefficient.
+    # OpA's starting point is deliberately far from the zero null.
+    runcard = {
+        "data_path": str(fixtures_data_path),
+        "theory_path": str(fixtures_theory_path),
+        "datasets": [{"name": "TESTDATA", "order": "NLO"}],
+        "coefficients": {
+            "Const": {"free": False, "value": 1.0},
+            "OpA": {"baseline_value": 6.0},
+            "OpB": {"free": False, "vars": ["Const"], "expr": "Const"},
+        },
+    }
+    shift = 9.0 if individual else 9.5
+    result = _make_result(free=["OpA"], best_fit={"OpA": -shift}, samples=None)
+    fit = Fit(
+        FitResultGroup([result]) if individual else result, "test", fit_runcard=runcard
+    )
+    # In TESTDATA the errors divided by the bin index are constant, with
+    # independent stat and UNCORR pieces and a single shared CORR piece.
+    sigma = math.sqrt((0.1**2 + 0.05**2) / 3 + 0.02**2)
+    assert fit.coefficient_pulls(["OpA"]) == {"OpA": pytest.approx(shift / sigma)}
+
+
+def test_coefficient_pulls_refuse_a_different_basis():
+    fit = Fit(
+        _make_result(free=["PC1"]),
+        "rotated",
+        fit_runcard={"coefficients": {"OpA": {}}},
+    )
+    with pytest.raises(ValueError, match=r"rotated.*PC1.*OpA"):
+        fit.coefficient_pulls(["PC1"])
+
+
+@pytest.mark.parametrize(
+    ("best_chi2", "error"),
+    [(float("nan"), "non-finite"), (4.0, "exceeds chi2 at zero"), (1.0 + 1e-7, None)],
+)
+def test_coefficient_pulls_check_the_likelihood_gain(monkeypatch, best_chi2, error):
+    from smefit.api import smefitAPI
+
+    def chi2(coeffs):
+        return jnp.asarray(jnp.where(coeffs[0] == 0, 1.0, best_chi2), dtype=jnp.float32)
+
+    monkeypatch.setattr(smefitAPI, "chi2", lambda **kwargs: chi2)
+    fit = Fit(
+        _make_result(free=["OpA"]), "single", fit_runcard={"coefficients": {"OpA": {}}}
+    )
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            fit.coefficient_pulls(["OpA"])
+    else:
+        # A gain one float32 rounding step below zero yields a zero pull.
+        assert fit.coefficient_pulls(["OpA"]) == {"OpA": 0.0}
+
+
 # ---------------------------------------------------------------------------
 # Fit.confidence_bounds
 # ---------------------------------------------------------------------------

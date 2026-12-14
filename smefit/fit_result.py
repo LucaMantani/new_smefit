@@ -57,6 +57,7 @@ from rich.table import Table
 from smefit.credible_intervals import _INTERVAL_TYPES, Bounds
 from smefit.input_manifest import InputManifest
 from smefit.pca import PCA
+from smefit.plot_utils import select_params
 from smefit.priors import build_dist
 from smefit.whitening import WhitenTransform
 
@@ -908,6 +909,67 @@ class Fit:
                 self.fit_name,
                 lines,
             )
+
+    def coefficient_pulls(
+        self, params: Sequence[str] | str | None = None
+    ) -> dict[str, float]:
+        """Return sqrt(chi2(0) - chi2(best)) for each requested free coefficient.
+
+        Each comparison uses the one-parameter likelihood that fitted the
+        coefficient. A joint fit with a single free parameter qualifies too.
+        For a multi-parameter joint fit, the stored best fit alone cannot
+        determine a separate likelihood improvement per coefficient.
+
+        The null sets the fitted coefficient to zero, including when its
+        starting value was nonzero. Both chi2 values are evaluated on the
+        rebuilt likelihood, in physical coordinates at the same precision.
+        """
+        from smefit.api import smefitAPI
+
+        result = self.fit_results
+        if isinstance(result, FitResult) and result.n_free != 1:
+            raise ValueError(
+                f"Fit '{self.fit_name}' has {result.n_free} jointly fitted "
+                "coefficients. Operator pulls require one-parameter fits."
+            )
+        names = select_params(result.free_parameters, params, context=self.fit_name)
+        if not names:
+            raise ValueError(f"Fit '{self.fit_name}' has no free coefficients.")
+        runcard = self.rebuild_runcard()
+        configured_names = smefitAPI.coefficients(**runcard).free_names
+        if set(result.free_parameters) != set(configured_names):
+            raise ValueError(
+                f"Fit '{self.fit_name}' stores free coefficients {result.free_parameters}, "
+                f"but its likelihood uses {configured_names}. Operator pulls require "
+                "coefficients in the fitted basis."
+            )
+        if isinstance(result, FitResultGroup):
+            # Share the data and covariance nodes across the selected individual fits.
+            runcard["params_to_plot"] = names
+            likelihoods = smefitAPI.individual_chi2s(**runcard)
+        else:
+            likelihoods = [smefitAPI.chi2(**runcard)]
+
+        pulls = {}
+        for name, chi2 in zip(names, likelihoods, strict=True):
+            best_value = result.best_fit_point[name]
+            at_zero = chi2(jnp.array([0.0]))
+            at_best = chi2(jnp.array([best_value]))
+            gain = float(at_zero) - float(at_best)
+            if not np.isfinite(best_value) or not np.isfinite(gain):
+                raise ValueError(
+                    f"Fit '{self.fit_name}' has a non-finite best-fit value or "
+                    f"likelihood difference for '{name}'."
+                )
+            scale = max(1.0, abs(float(at_zero)), abs(float(at_best)))
+            if gain < -4 * np.finfo(at_zero.dtype).eps * scale:
+                raise ValueError(
+                    f"For '{name}' in fit '{self.fit_name}', chi2 at the stored "
+                    f"best fit ({float(at_best):g}) exceeds chi2 at zero "
+                    f"({float(at_zero):g})."
+                )
+            pulls[name] = float(np.sqrt(max(0.0, gain)))
+        return pulls
 
     @cached_property
     def _fit_action(self) -> Dict:

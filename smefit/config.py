@@ -38,6 +38,7 @@ from smefit.latex_labels import make_latex_label
 from smefit.loader import load_dataset, load_scales, load_theory
 from smefit.model import EFTModel
 from smefit.paths import resolve_fit_dir, resolve_path
+from smefit.plot_utils import select_params
 from smefit.priors import JointPrior, Prior
 from smefit.projections import Projection
 from smefit.rge import (
@@ -1367,6 +1368,15 @@ class smefitConfig(Config):
     ) -> NSList:
         """Produce an NSList of free coefficient names for individual fits."""
         return NSList(coefficients.free_names, nskey="individual_fit_coefficient")
+
+    def produce_pull_coefficients(
+        self,
+        coefficients: CoefficientGroup,
+        params_to_plot: Sequence[str] | str | None = None,
+    ) -> NSList:
+        """Select the individual likelihoods to rebuild for a coefficient pull plot."""
+        names = select_params(coefficients.free_names, params_to_plot)
+        return NSList(names, nskey="individual_fit_coefficient")
 
     def produce_individual_coefficients(
         self, coefficients: CoefficientGroup, individual_fit_coefficient: str

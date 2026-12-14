@@ -44,6 +44,7 @@ and then use them in runcards the same way:
 ## Keys consumed directly from the runcard (no dedicated parser)
 
 - `datasets` (consumed by `data`, `data_groups`, `prior`, `scale_masks`, `theory`)
+- `params_to_plot` — default: `None` (consumed by `pull_coefficients`)
 - `use_quad` — default: `False` (consumed by `eft_model`, `individual_eft_model`, `individual_mass_eft_model`)
 - `use_t0` — default: `False` (consumed by `fit_covmat`)
 - `use_theory_covmat` — default: `False` (consumed by `fit_covmat`, `pseudodata`)
@@ -488,6 +489,7 @@ which runcard keys each action ultimately needs.
 - `pcabasis`(fit, coefficients) — A fit in the basis of its principal components, as a namespace.
 - `prior`(coefficients, datasets, external_chi2, whitening, bayesian_update) — Produce joint prior over all free coefficients.
 - `pseudodata`(data, theory, pseudodata_settings, scale_masks, use_theory_covmat, eft_model) — Produce a pseudodata DataGroup via projections.
+- `pull_coefficients`(coefficients, params_to_plot) — Select the individual likelihoods to rebuild for a coefficient pull plot.
 - `rge_matrix`(coefficients, theory, rge, output_path) — Produce the stacked RGE matrix for all data points.
 - `scale_masks`(datasets, theory_path, max_scale) — Per dataset under a cut, the mask of the points whose theory-file
 - `theory`(datasets, theory_path, scale_masks) — Produce theory group object, cut to ``scale_masks``.

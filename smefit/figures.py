@@ -367,6 +367,43 @@ def plot_pca_spectrum(pca: PCA, latex_label: Callable) -> Figure:
 
 
 @figure
+def plot_coefficient_pulls(
+    fit: FitNode,
+    latex_label: Callable,
+    params_to_plot: Sequence | str | None = None,
+) -> Figure:
+    r"""Plot the one-parameter likelihood-ratio pull of each fitted coefficient.
+
+    Each bar shows :math:`\sqrt{\chi^2(c_i=0)-\chi^2(\hat c_i)}` for the
+    likelihood in which only that coefficient was free. Use a saved set of
+    individual fits or a fit with one free coefficient. The fit's input files
+    are needed to rebuild the likelihood. Fixed values and expression
+    constraints apply at both points. The scale in Gaussian standard
+    deviations uses the one-degree-of-freedom conversion in
+    `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_.
+
+    ``params_to_plot`` selects and orders the rows from top to bottom.
+    """
+    pulls = fit.coefficient_pulls(params_to_plot)
+
+    set_plot_style()
+    fig, ax = plt.subplots(
+        figsize=(8, max(3, 0.5 * len(pulls) + 1.5)), layout="constrained"
+    )
+    rows = np.arange(len(pulls))
+    bars = ax.barh(rows, list(pulls.values()), height=0.6)
+    ax.set_yticks(rows, [latex_label(name) for name in pulls])
+    ax.invert_yaxis()
+    ax.bar_label(bars, fmt="%.2f", padding=4, fontsize=12)
+    ax.set_xlim(0, 1.15 * max(1.0, max(pulls.values())))
+    ax.set_axisbelow(True)
+    ax.grid(axis="x", alpha=0.3)
+    ax.set_xlabel(r"Pull from $c_i=0$ ($\sigma$)")
+    ax.set_title(fit.plot_label)
+    return fig
+
+
+@figure
 def plot_posterior_correlations(
     fit: FitNode,
     latex_label: Callable,

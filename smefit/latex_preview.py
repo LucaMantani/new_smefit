@@ -40,7 +40,7 @@ def preview_tex(source: str, bibliography: Optional[str] = None) -> str:
         f"% Written by smefit: a preview of {source}.tex.",
         r"\documentclass{article}",
         rf"\usepackage[textwidth={_PREVIEW_TEXTWIDTH}]{{geometry}}",
-        r"\usepackage{amsmath,array,booktabs,xltabular}",
+        r"\usepackage{amsmath,array,booktabs,multirow,xltabular}",
     ]
     if bibliography is not None:
         lines.append(r"\usepackage[numbers]{natbib}")

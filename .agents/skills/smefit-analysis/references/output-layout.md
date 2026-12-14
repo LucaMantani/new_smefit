@@ -14,7 +14,11 @@
                           #  database and smefit git commits
   figures/  tables/       # created on every run; populated by table/figure actions
                           #  (Fisher, chi2_scan_table, mass_scan_table,
-                          #   plot_chi2_scan_<coefficient>.*)
+                          #   plot_chi2_scan_<coefficient>.*); each table is
+                          #  <name>.csv (tab separated) and <name>.tex, a
+                          #  booktabs longtable to \input (not dataset_table);
+                          #  in the report, a "Copy LaTeX" button follows
+                          #  each such table
   fit_results.json        # written by every run_*_fit action
   ultranest_logs/         # UltraNest working dir (resume data, diagnostics)
   blackjax_logs/          # BlackJAX log dir

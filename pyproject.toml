@@ -18,6 +18,9 @@ prompt_toolkit = "*"
 h5py = "*"
 
 reportengine = "*"
+# report tables as LaTeX: Styler.to_latex needs jinja2, escape="latex-math" pandas 2.1
+pandas = ">=2.1"
+jinja2 = "*"
 jax = "*"
 scipy = "*"
 ultranest = "*"

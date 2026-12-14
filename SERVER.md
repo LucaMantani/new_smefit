@@ -331,6 +331,7 @@ If it ever drifts out of sync (e.g. files moved outside these tools), rebuild it
 `smefit_server sync`.
 
 For fits, every archive is downloaded to re-detect `has_rge`. For reports, only names are
-listed (no download needed). Existing `created_at` and `uploaded_by` values are preserved
-where possible; entries not previously in the registry receive the current time as a fallback.
+listed (no download needed). Every entry keeps its existing metadata (`created_at`,
+`uploaded_by`, comment, project, ...) and the project list is kept; only `has_rge` is
+re-derived. Entries not previously in the registry receive the current time as `created_at`.
 Requires write credentials.

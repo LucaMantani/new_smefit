@@ -1491,8 +1491,13 @@ class TestViewReport:
 
 
 def test_sync_registry(remote: FakeWebDAV, work: pathlib.Path) -> None:
-    Uploader().upload("fit", "new", make_fit(work, "new"), message="dropped")
-    Uploader().upload("report", "rep", make_report(work, "rep"))
+    server_utils.add_project("proj")
+    Uploader().upload(
+        "fit", "new", make_fit(work, "new"), message="kept", project="proj"
+    )
+    Uploader().upload(
+        "report", "rep", make_report(work, "rep"), message="note", project="proj"
+    )
     remote.put_archive("fits/legacy_rge.tar.gz", make_fit(work, "legacy_rge"))
     remote.put_archive("fits/legacy.tar.gz", make_fit(work, "legacy", None))
     remote.path("fits/broken.tar.gz").write_bytes(b"not a tarball")
@@ -1508,6 +1513,8 @@ def test_sync_registry(remote: FakeWebDAV, work: pathlib.Path) -> None:
         "rge_path": "rge_matrix.pkl",
         "runcard_path": "input/runcard.yaml",
         "uploaded_by": USER_NAME,
+        "comment": "kept",
+        "project": "proj",
     }
     assert registry["fits"]["legacy_rge"]["has_rge"] is True
     assert registry["fits"]["legacy"]["has_rge"] is False
@@ -1516,9 +1523,25 @@ def test_sync_registry(remote: FakeWebDAV, work: pathlib.Path) -> None:
         "rep": {
             "created_at": before["reports"]["rep"]["created_at"],
             "uploaded_by": USER_NAME,
+            "comment": "note",
+            "project": "proj",
         }
     }
-    assert registry["projects"] == []
+    assert registry["projects"] == ["proj"]
+
+
+def test_sync_registry_refreshes_has_rge(
+    remote: FakeWebDAV, work: pathlib.Path
+) -> None:
+    """A stale has_rge in the old entry is corrected; the rest of it is kept."""
+    Uploader().upload("fit", "f", make_fit(work, "f", rge_rel=None), message="c")
+    registry = server_utils._read_registry(remote)
+    registry["fits"]["f"]["has_rge"] = True
+    server_utils._write_registry(remote, registry)
+
+    fits = server_utils.sync_registry()["fits"]
+    assert fits["f"]["has_rge"] is False
+    assert fits["f"]["comment"] == "c"
 
 
 # ---------------------------------------------------------------------------

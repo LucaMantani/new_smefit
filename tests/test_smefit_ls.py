@@ -68,12 +68,18 @@ class FakeDownloader:
 
 @pytest.fixture
 def smefit_ls(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
-    """The script module, with the server faked and the root logger restored."""
+    """The script module, with the server faked and the root logger restored.
+
+    Colours are switched off: the module decides on them at import, from whether
+    stdout is a terminal, which it is under ``pytest -s``.
+    """
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     monkeypatch.setattr(server_utils, "Downloader", FakeDownloader)
     monkeypatch.setattr(FakeDownloader, "servers", [])
-    yield importlib.import_module("smefit.scripts.smefit_ls")
+    module = importlib.import_module("smefit.scripts.smefit_ls")
+    monkeypatch.setattr(module, "_USE_COLOR", False)
+    yield module
     root.handlers[:] = handlers
     root.setLevel(level)
 

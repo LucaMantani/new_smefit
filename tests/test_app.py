@@ -213,3 +213,21 @@ def test_rejected_actions_leave_existing_output_untouched(tmp_path):
     assert exc.value.code == 1
     assert (output / "input" / "runcard.yaml").read_text() == original
     assert not (output / "figures").exists()
+
+
+def test_get_config_leaves_a_missing_actions_to_app_run(tmp_path):
+    """Without actions_ there is nothing to reject early: get_config returns
+    the config and lets App.run report the missing key."""
+    runcard = tmp_path / "no_actions.yaml"
+    runcard.write_text("use_quad: True\n")
+
+    app = smefitApp()
+    app.args = app.get_commandline_arguments(
+        [str(runcard), "-o", str(tmp_path / "out")]
+    )
+    app.environment = app.make_environment(app.args)
+    app.init_providers(app.args)
+    config = app.get_config()
+
+    assert "actions_" not in config
+    assert not (tmp_path / "out").exists()

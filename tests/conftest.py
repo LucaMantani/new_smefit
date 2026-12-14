@@ -3,11 +3,14 @@ Shared fixtures for the SMEFiT unit test suite.
 All fixtures are fully in-memory; no real I/O or reportengine integration.
 """
 
+import pathlib
 from pathlib import Path
 
 import jax.numpy as jnp
 import pytest
+import webdav3.client
 
+from smefit import server_utils
 from smefit.core import (
     Coefficient,
     CoefficientGroup,
@@ -16,6 +19,7 @@ from smefit.core import (
     Theory,
     TheoryGroup,
 )
+from tests.fake_webdav import FakeWebDAV, ticking_datetime
 
 # ---------------------------------------------------------------------------
 # Path helpers
@@ -165,3 +169,30 @@ def minimal_prior():
         ["OpA"],
         specs={"OpA": {"dist": "uniform", "low": -1.0, "high": 1.0}},
     )
+
+
+# ---------------------------------------------------------------------------
+# Fake WebDAV server (see tests/fake_webdav.py)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def config_path(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> pathlib.Path:
+    path = tmp_path / "server.yaml"
+    monkeypatch.setattr(server_utils, "CONFIG_PATH", path)
+    return path
+
+
+@pytest.fixture
+def fake_server(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config_path: pathlib.Path,
+) -> FakeWebDAV:
+    """The fake server with no credentials configured."""
+    fake = FakeWebDAV(tmp_path / "remote")
+    monkeypatch.setattr(webdav3.client, "Client", fake)
+    monkeypatch.setattr(server_utils, "datetime", ticking_datetime())
+    return fake

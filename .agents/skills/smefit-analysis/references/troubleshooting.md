@@ -28,7 +28,7 @@ of the actual exceptions raised by the code.
 | reportengine `ConfigError` about an unknown action | Action name not in `references/actions.md` (typo, or the runcard predates a rename). |
 | `whitening is not compatible with bayesian_update` | Exactly that — remove one of the two. |
 | `Rebuilding '<fit>' would not reproduce the inputs it ran with: ... changed` | A commondata/theory file or external chi2 module of a fit being rebuilt (e.g. the `bayesian_update` fit) differs from the one recorded in its `input/manifest.json`. Restore the files (the manifest records the database commit), or rerun that fit on the current ones. In Python, `rebuild_runcard(allow_changed_inputs=True)` rebuilds from them anyway. |
-| `Global information matrix: the total Fisher matrix has N flat or negative-curvature direction(s)` | Some coefficient or combination (named in the message) is unconstrained by the data at the evaluation point, so its variance is undefined. Fix or remove those coefficients, or add data; a PCA (`pca.yaml` template) shows the spectrum. |
+| `Global information matrix: the total Fisher matrix has N flat or negative-curvature direction(s)` | Some coefficient or combination (named in the message) is unconstrained by the data at the evaluation point, so its variance is undefined. Fix or remove those coefficients, or add data; a PCA (`run_pca`, in the `report_pre_fit.yaml` template) shows the spectrum. |
 | `mass_scan requires exactly one free coefficient, got N: [...]` | `mass_scan_table` scans a single mass parameter; every Wilson coefficient must be tied to it with `expr:`/`vars:`, i.e. `free: False`. |
 
 ## Silent misbehavior (no crash)
@@ -61,6 +61,13 @@ of the actual exceptions raised by the code.
   part is kept. Not an error. With the default `yukawa: top` seeing it for any
   other operator is one; with `yukawa: full` the light-quark masses and the
   CKM matrix break the quark flavour symmetry too, so most operators trigger it.
+- **`The theory predictions of the declared coefficients below are ignored`**
+  (RGE fits only): a declared coefficient has predictions in the listed datasets,
+  but the RGE matrix has no row for it, so those predictions never enter the
+  likelihood. It almost always means the coefficient is missing from the WCxf
+  translation table (`smefit.wcxf.SMEFIT_TO_WARSAW`). The RGE runner then logs
+  `not in the WCxf translation table: treating it as an external coupling` for
+  it too. Add it to the table instead of ignoring the warning.
 - **A run produced no `fit_results.json`**: expected when `actions_:` contains
   only table/figure actions (Fisher, `chi2_scan_table`, `mass_scan_table`) —
   results are under `tables/` and `figures/`, not in a fit result file.

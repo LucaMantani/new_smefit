@@ -62,7 +62,7 @@ def run_individual_analytic_fits(
     """Print and save individual analytic fit results."""
     group = FitResultGroup(individual_analytic_fits)
     group.print_summary()
-    group.write_results(output_path)
+    group.write(output_path)
     _write_input_manifest(output_path)
 
 
@@ -72,7 +72,7 @@ def run_individual_ultranest_fits(
     """Print and save individual ultranest fit results."""
     group = FitResultGroup(individual_ultranest_fits)
     group.print_summary()
-    group.write_results(output_path)
+    group.write(output_path)
     _write_input_manifest(output_path)
 
 
@@ -82,7 +82,7 @@ def run_individual_blackjax_fits(
     """Print and save individual BlackJAX fit results."""
     group = FitResultGroup(individual_blackjax_fits)
     group.print_summary()
-    group.write_results(output_path)
+    group.write(output_path)
     _write_input_manifest(output_path)
 
 
@@ -92,5 +92,5 @@ def run_individual_hessian_fits(
     """Print and save individual Hessian fit results."""
     group = FitResultGroup(individual_hessian_fits)
     group.print_summary()
-    group.write_results(output_path)
+    group.write(output_path)
     _write_input_manifest(output_path)

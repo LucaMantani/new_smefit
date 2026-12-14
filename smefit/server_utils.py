@@ -8,6 +8,7 @@ Two server profiles are supported:
   private – requires a 'private' key in ~/.config/smefit/server.yaml.
 
 Config file format (~/.config/smefit/server.yaml):
+    name: <shown in the registry next to what you upload>   # optional, else "anonymous"
     public:
       webdav_hostname: https://surfdrive.surf.nl/public.php/webdav/
       webdav_login:    <write-token>
@@ -88,6 +89,42 @@ def _load_config() -> dict:
         return {}
     with open(CONFIG_PATH) as f:
         return yaml.safe_load(f) or {}
+
+
+def _configured_name(config: dict) -> str | None:
+    """Return the user name set in the credentials file, or None.
+
+    The top-level ``name`` is the one to set. A ``name`` under a profile is the
+    older format, still honoured so that an existing file keeps its name: the
+    private profile first, then the public one.
+    """
+    candidates = [config.get("name")]
+    for server in ("private", "public"):
+        profile = config.get(server)
+        if isinstance(profile, dict):
+            candidates.append(profile.get("name"))
+    for candidate in candidates:
+        if candidate and str(candidate).strip():
+            return str(candidate).strip()
+    return None
+
+
+ANONYMOUS = "anonymous"
+
+
+def user_name(config: dict | None = None) -> str:
+    """Return the name recorded next to what the user uploads or deletes.
+
+    There is one per user: the same on either server and for local uploads. It
+    is the name set in the credentials file, else ``ANONYMOUS``: a name is never
+    guessed, so nothing personal reaches a registry unless the user put it in
+    the file. It never raises for want of a name, only if the credentials file
+    cannot be read.
+    """
+    if config is None:
+        config = _load_config()
+    name = _configured_name(config)
+    return name if name is not None else ANONYMOUS
 
 
 def _auto_server(config: dict, need_write: bool) -> str:
@@ -504,11 +541,7 @@ def trash(
             f"Unknown resource type '{resource_type}'. "
             f"Choose from: {', '.join(RESOURCE_TYPES)}"
         )
-    config = _load_config()
-    resolved_server = (
-        server if server is not None else _auto_server(config, need_write=True)
-    )
-    deleter_name = config.get(resolved_server, {}).get("name")
+    deleter_name = user_name()
     client = _get_client(server, need_write=True)
 
     remote = _remote_path(resource_type, resource_name)
@@ -655,7 +688,7 @@ class Uploader:
         )
         self._client = _get_client(server, need_write=True)
         self._server = resolved_server
-        self._uploader_name = config.get(resolved_server, {}).get("name")
+        self._uploader_name = user_name(config)
 
     def _ensure_remote_dir(self, resource_type: str) -> None:
         remote_dir = _REMOTE_DIRS[resource_type]
@@ -728,7 +761,7 @@ class Uploader:
             self._client.upload_sync(remote_path=remote, local_path=str(local_path))
             log.info("Upload complete.")
             misc_reg = _read_misc_registry(self._client)
-            entry = {
+            entry: dict[str, Any] = {
                 "uploaded_at": datetime.datetime.now().isoformat(timespec="seconds"),
                 "uploaded_by": self._uploader_name,
             }

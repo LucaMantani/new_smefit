@@ -92,7 +92,7 @@ class Projection:
 
     def _rescale_uncertainties(
         self, ds: Dataset, stat: np.ndarray, sys_df: pd.DataFrame
-    ) -> tuple[np.ndarray, pd.DataFrame, jnp.ndarray]:
+    ) -> tuple[np.ndarray, pd.DataFrame, np.ndarray]:
         """Return (stat_red, sys_red, new_lumi) after applying lumi and fred factors."""
         if self.lumi_new is None:
             return stat, sys_df, ds.luminosity
@@ -103,7 +103,7 @@ class Projection:
                 f"NaN luminosity for dataset {ds.name!r}. "
                 "Specify a luminosity value in the dataset file."
             )
-        new_lumi = jnp.full(ds.num_data, float(self.lumi_new))
+        new_lumi = np.full(ds.num_data, float(self.lumi_new))
 
         if not np.any(stat):
             return stat, self.rescale_sys(sys_df, self.fred_tot), new_lumi
@@ -147,9 +147,9 @@ class Projection:
         return Dataset(
             name=f"{ds.name}_proj" if self.lumi_new is not None else ds.name,
             num_data=n,
-            central_values=jnp.asarray(cv_proj),
-            stat_err=jnp.asarray(stat_red),
-            syst_err=jnp.asarray(sys_red.T.values),  # (n_sys, n_data)
+            central_values=cv_proj,
+            stat_err=stat_red,
+            syst_err=sys_red.T.values,  # (n_sys, n_data)
             sys_names=name_sys,
             sys_types=["ADD"] * len(name_sys),
             luminosity=new_lumi,

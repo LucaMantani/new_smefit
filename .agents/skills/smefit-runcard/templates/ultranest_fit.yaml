@@ -6,10 +6,12 @@
 # the `datasets`, `coefficients` (especially any `expr` constraints) and
 # `external_chi2` entries are illustrative and must be replaced with ones
 # chosen for the analysis at hand — do not carry them over verbatim.
+# Fit with UltraNest (nested sampling): gives the posterior and the log evidence.
+#
 # path to data and theory: prefixes are resolved via the machine-specific
 # .config/paths.yaml — run smefit_setup_local once to configure (absolute paths also work)
 data_path: smefit_database/commondata
-theory_path: smefit_database/theory
+theory_path: smefit_database/theory  # also needed by max_scale: the scales live in the theory files
 # Covmat settings
 use_theory_covmat: True
 use_t0: True
@@ -36,7 +38,17 @@ rge:
   yukawa: top  # options: top, full or none
   adm_QCD: false  # if true, the EW couplings are set to zero
 
-# # Datasets to include
+# Energy-scale cut, optional. max_scale (GeV) drops every data point whose scale
+# -- the `scales` entry of its theory file, e.g. the m_tt or m_ll bin -- is above
+# the cut, from the commondata and the theory alike. A point exactly at the cut
+# is kept. The number of points kept per dataset is logged at the start of the run.
+#
+# This global cut applies to every dataset and external chi2 that does not set
+# its own. Here it only affects the top data: the LEP and Higgs scales are all
+# below 1000 GeV. Delete it, and the max_scale entries below, for no cut at all.
+max_scale: 1000.0
+
+# Datasets to include
 datasets:
   - {name: LEP1_EWPOs_2006, order: LO, group: LEP}
   - {name: LEP_Bhabha_2013, order: LO, group: LEP}
@@ -45,6 +57,12 @@ datasets:
   - {name: ATLAS_CMS_SSinc_RunI, order: NLO_QCD, group: Higgs}
   - {name: ATLAS_SSinc_RunII, order: NLO_QCD, group: Higgs}
   - {name: CMS_SSinc_RunII, order: NLO_QCD, group: Higgs}
+  # global cut: keeps the m_tt bins up to 1000 GeV (5 of 7)
+  - {name: ATLAS_tt_13TeV_ljets_2016_Mtt, order: NLO_QCD, group: Top}
+  # own cut, overriding the global one: keeps the bins up to 1500 GeV (11 of 15)
+  - {name: CMS_tt_13TeV_Mtt, order: NLO_QCD, group: Top, max_scale: 1500.0}
+  # null exempts the dataset from any cut: all 7 bins kept
+  - {name: CMS_tt_13TeV_dilep_2016_Mtt, order: NLO_QCD, group: Top, max_scale: null}
 
 # Coefficients to fit
 coefficients:
@@ -66,8 +84,21 @@ coefficients:
   y:
     free: True
     prior: {dist: gaussian, mean: 0.0, std: 1.0}
+  O8qt:
+    free: True
+    prior: {dist: uniform, low: -5.0, high: 5.0}
+  Oeu:
+    free: True
+    prior: {dist: uniform, low: -1.0, high: 1.0}
+  Oql13:
+    free: True
+    prior: {dist: uniform, low: -1.0, high: 1.0}
 
 
+# External likelihoods take max_scale the same way: the entry's own, else the
+# global one, null exempting it. smefit passes the resolved cut to the module's
+# constructor as max_scale=, and the module cuts its own data; a cut reaching a
+# module whose constructor takes no max_scale is an error.
 external_chi2:
   CMS_DYMee_13TeV:
       path: new_smefit/external_chi2/drell_yan/CMS_DYMee_13TeV.py
@@ -77,6 +108,7 @@ external_chi2:
       # save_rge_path: "./CMS_DYMee_rge_matrix"
       # rg_matrix: ./CMS_DYMee_rge_matrix/rge_matrix.pkl
       use_projection_L0: False
+      max_scale: 2000.0  # own cut: keeps the m_ee bins up to 2000 GeV (33 of 79)
 
 
 # whitening:
@@ -84,5 +116,11 @@ external_chi2:
 #   eps: 1e-8
 #   shift: baseline  # baseline or gradient_descent
 
+# run_ultranest_fit   the fit.
+# chi2_timing         optional: times one evaluation of the likelihood (the
+#                     mean over n_eval: 1000 calls) and prints it, to see how
+#                     long a sampler would take. Uncomment it to time the fit;
+#                     keep only it to time without fitting.
 actions_:
 - run_ultranest_fit
+# - chi2_timing

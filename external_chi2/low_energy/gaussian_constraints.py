@@ -33,17 +33,18 @@ class _GaussConstraintBase:
         central: Central value of the Gaussian. Defaults to the class value.
         sigma: Width of the Gaussian. Defaults to the class value.
         """
-        names = [str(n) for n in coefficients.name]
+        self.coefficients = coefficients
+        names = [str(n) for n in coefficients.names]
         self._idx = names.index(self._param_name) if self._param_name in names else None
         self._central = float(central if central is not None else self._default_central)
         self._sigma = float(sigma if sigma is not None else self._default_sigma)
-        self.n_dat = 1
+        self.num_data = 1
 
     def compute_chi2(self, coefficient_values):
-        # coefficient_values is the full coefficient vector.
+        # free parameters; resolve() gives the full vector
         if self._idx is None:
             return 0.0
-        val = coefficient_values[self._idx]
+        val = self.coefficients.resolve(coefficient_values)[self._idx]
         return ((val - self._central) / self._sigma) ** 2
 
 

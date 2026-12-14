@@ -640,6 +640,17 @@ no Python branching on traced values, no numpy in the hot path, no in-place
 mutation. Precision is set once at startup by `smefitEnvironment`
 (`-f32` flag) — never call `jax.config` yourself.
 
+The opposite holds outside the hot path: **per-dataset code stays in NumPy**.
+Datasets differ in shape, and eager `jnp` compiles every operation once per
+new shape, so a `jnp` slice, product or `inv` in a per-dataset loop costs one
+XLA compilation per dataset (hundreds on the full database). `Dataset`,
+`Theory`, `data_utils` and the block slicing in `build_datasets_chi2` work on
+NumPy arrays; the groups and the final covariance convert to `jnp` once.
+Even `jnp.asarray` compiles per new shape, so leave per-dataset blocks that
+only feed a jitted function as NumPy: `jit` embeds them as constants.
+`tests/test_loading_compilations.py` counts the compilations of loading,
+`fit_covmat` and `datasets_chi2` — extend it when you add per-dataset work.
+
 ## `smefit.utils` is the bottom of the import graph
 
 `smefit/utils.py` imports nothing from `smefit` — only the standard library,

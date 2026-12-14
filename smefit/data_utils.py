@@ -2,16 +2,18 @@
 smefit.data_utils.py
 
 Data utilities module of smefit, containing functions for data processing.
+
+NumPy on purpose: per-dataset shapes vary, so JAX would recompile per dataset.
 """
 
-import jax.numpy as jnp
-import jax.scipy.linalg as la
+import numpy as np
 import pandas as pd
+import scipy.linalg as la
 
 INTRA_DATASET_SYS_NAME = ("UNCORR", "CORR", "THEORYUNCORR", "THEORYCORR")
 
 
-def construct_covmat(stat_errors: jnp.ndarray, sys_errors: pd.DataFrame) -> jnp.ndarray:
+def construct_covmat(stat_errors: np.ndarray, sys_errors: pd.DataFrame) -> np.ndarray:
     """
     Basic function to construct a covariance matrix (covmat), given the
     statistical error and a dataframe of systematics.
@@ -22,7 +24,7 @@ def construct_covmat(stat_errors: jnp.ndarray, sys_errors: pd.DataFrame) -> jnp.
 
     Parameters
     ----------
-        stat_errors: jnp.ndarray
+        stat_errors: np.ndarray
             a 1-D array of statistical uncertainties
         sys_errors: pandas.DataFrame
             a dataframe with shape (N_data * N_sys) and systematic name as the
@@ -31,7 +33,7 @@ def construct_covmat(stat_errors: jnp.ndarray, sys_errors: pd.DataFrame) -> jnp.
 
     Returns
     -------
-        cov_mat: jnp.ndarray
+        cov_mat: np.ndarray
             Covariance matrix
 
     Notes
@@ -42,18 +44,18 @@ def construct_covmat(stat_errors: jnp.ndarray, sys_errors: pd.DataFrame) -> jnp.
     of ``sys_errors`` before passing that to this function.
 
     """
-    diagonal = stat_errors**2
+    diagonal = np.asarray(stat_errors, dtype=float) ** 2
 
     is_uncorr = sys_errors.columns.isin(("UNCORR", "THEORYUNCORR"))
-    diagonal += jnp.asarray((sys_errors.loc[:, is_uncorr].to_numpy() ** 2).sum(axis=1))
+    diagonal = diagonal + (sys_errors.loc[:, is_uncorr].to_numpy() ** 2).sum(axis=1)
 
-    corr_sys_mat = jnp.asarray(sys_errors.loc[:, ~is_uncorr].to_numpy())
-    return jnp.diag(diagonal) + corr_sys_mat @ corr_sys_mat.T
+    corr_sys_mat = sys_errors.loc[:, ~is_uncorr].to_numpy(dtype=float)
+    return np.diag(diagonal) + corr_sys_mat @ corr_sys_mat.T
 
 
 def covmat_from_systematics(
-    stat_errors: list[jnp.ndarray], sys_errors: list[pd.DataFrame]
-) -> jnp.ndarray:
+    stat_errors: list[np.ndarray], sys_errors: list[pd.DataFrame]
+) -> np.ndarray:
     """Given two lists containing the statistic and systematic errors,
     construct the full covariance matrix.
 
@@ -65,7 +67,7 @@ def covmat_from_systematics(
 
     Parameters
     ----------
-    stat_errors : list[(stat_errors: jnp.ndarray)]
+    stat_errors : list[(stat_errors: np.ndarray)]
         list of stat_errors for each dataset.
 
     sys_errors : list[(sys_errors: pd.DataFrame)]
@@ -73,8 +75,8 @@ def covmat_from_systematics(
 
     Returns
     -------
-    cov_mat : jnp.ndarray
-        JAX array which is N_dat x N_dat (where N_dat is the number of data points)
+    cov_mat : np.ndarray
+        NumPy array which is N_dat x N_dat (where N_dat is the number of data points)
         containing uncertainty and correlation information.
     """
     special_corrs = []
@@ -98,6 +100,6 @@ def covmat_from_systematics(
 
     diag = la.block_diag(*block_diags)
 
-    special_sys_arr = jnp.asarray(special_sys.to_numpy())
+    special_sys_arr = special_sys.to_numpy(dtype=float)
     covmat = diag + special_sys_arr @ special_sys_arr.T
     return covmat

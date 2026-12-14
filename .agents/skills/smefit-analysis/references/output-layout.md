@@ -16,9 +16,6 @@
                           #  (Fisher, chi2_scan_table, mass_scan_table,
                           #   plot_chi2_scan_<coefficient>.*)
   fit_results.json        # written by every run_*_fit action
-  individual_fits/        # only for run_individual_*_fits actions
-    <coefficient>/
-      fit_results.json    # single-coefficient result, same schema
   ultranest_logs/         # UltraNest working dir (resume data, diagnostics)
   blackjax_logs/          # BlackJAX log dir
     nested_samples.csv    #  algorithm: nested_sampling — anesthetic NestedSamples
@@ -110,10 +107,10 @@ itself is not covered.
 
 ## fit_results.json schema (individual fits)
 
-`run_individual_*_fits` writes one subdirectory per free coefficient under
-`individual_fits/`, each a single-coefficient result with the full schema
-above, plus a merged top-level `fit_results.json` written by
-`FitResultGroup.write_summary`:
+`run_individual_*_fits` writes a single merged top-level `fit_results.json`,
+via `FitResultGroup.write`. There is no file per coefficient: each fit's slice
+of this payload is a complete single-fit result, and `FitResultGroup.from_payload`
+reads it back as such.
 
 | Field | Meaning |
 |---|---|
@@ -122,6 +119,7 @@ above, plus a merged top-level `fit_results.json` written by
 | `best_fit_point` | `{coefficient: value}` |
 | `std` | `{coefficient: standard deviation}` |
 | `chi2`, `chi2_ndof`, `logz` | per-coefficient dictionaries here, not scalars |
+| `ndof`, `bic`, `aic` | per-coefficient dictionaries too, each fit's own value |
 | `samples` | `{coefficient: [posterior samples]}` — null for pure best-fit runs |
 | `prior_specs` | the prior each coefficient used |
 | `whitening_active` | whether the fits ran in whitened space |

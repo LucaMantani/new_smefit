@@ -74,7 +74,6 @@ smefit_results/
 │       ├── rge_matrix.pkl       ← RGE matrix (optional)
 │       ├── blackjax_logs/
 │       ├── figures/
-│       ├── individual_fits/
 │       ├── input/
 │       └── tables/
 └── reports/

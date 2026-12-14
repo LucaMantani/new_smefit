@@ -14,16 +14,16 @@ Example runcard entry::
 """
 
 import importlib.resources  # must precede rgevolve imports — Python 3.14 workaround
+import logging
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from rgevolve.tools.functions import get_wc_basis, run_and_match
 
-from smefit import log
-from smefit.rge.rge import RGE
+from smefit.rge import RGE
 
-_logger = log.logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 
 # Experimental Ft values (10^-3 s, 2010.13797), uncertainties, and Q-values (MeV,
 # https://journals.aps.org/prc/pdf/10.1103/PhysRevC.91.025501) per nucleus
@@ -58,6 +58,9 @@ _DELTA_R = jnp.array([v["delta_r"] for v in _NUCLEI.values()])
 _CONV = 1.519267e24
 _PREF = 4 * jnp.pi**3 * jnp.log(2.0) / (2 * (0.5109989e-3) ** 5)  # GeV^-1
 _GF = 1.16637859e-5  # GeV^-2
+# Vud contained in rgevolve's SMEFT->WET matching: d(VnueduLL_1111)/d(Clq3_1111)
+# = 2*Vud at mu = mZ. L is divided by it so that Vud enters CV only once.
+_VUD_RGEVOLVE = 0.974513
 
 # Default SMEFT scale used when the runcard has no rge block and no
 # starting_scale override.
@@ -86,7 +89,7 @@ def _chi2_smeft(
     mean = _EXP_MEAN * _CONV
     std = _EXP_STD * _CONV
     Q = _Q
-    Lf = -2.0 * jnp.sqrt(2.0) * _GF + L
+    Lf = -2.0 * jnp.sqrt(2.0) * _GF + L / _VUD_RGEVOLVE
     CV = -0.5 * Vud * Lf * jnp.sqrt(1.0 + DRV)
     Ft = _PREF / CV**2
     Ftt = Ft + mean * (
@@ -103,7 +106,14 @@ class SA_beta_decays:
     The chi2 is then a pure JAX function of the full coefficient vector.
     """
 
-    def __init__(self, coefficients, rge_dict=None, starting_scale=None):
+    def __init__(
+        self,
+        coefficients,
+        rge_dict=None,
+        starting_scale=None,
+        eta2_prefactor=3.3e-4,
+        eta3_prefactor=8.0e-5,
+    ):
         """
         Initialize the SA_beta_decays class.
 
@@ -113,7 +123,9 @@ class SA_beta_decays:
             Overrides rge_dict["init_scale"] when given.
         """
         # cast away numpy.str_ so plain string lookups stay exact
-        self.coeff_names = [str(n) for n in coefficients.name]
+        self.coefficients = coefficients
+        self._prefactors = (eta2_prefactor, eta3_prefactor)
+        self.coeff_names = [str(n) for n in coefficients.names]
 
         # Indices into the full coefficient vector passed to compute_chi2.
         self._bd_idx = {
@@ -129,7 +141,7 @@ class SA_beta_decays:
         else:
             self._scale = _DEFAULT_SCALE
 
-        self.n_dat = len(_EXP_MEAN)
+        self.num_data = len(_EXP_MEAN)
 
         # The smefit -> Warsaw translation comes from the standard smefit
         # runner; only the SMEFT -> WET matching below is rgevolve's.
@@ -215,8 +227,10 @@ class SA_beta_decays:
         return jnp.array(dL)
 
     def compute_chi2(self, coefficient_values):
-        # coefficient_values is the full coefficient vector: the optimizer has
-        # already placed the free parameters and applied the constraints.
+        # smefit passes the free parameters: resolve() gives the full vector,
+        # with the fixed values and expr constraints applied.
+        coefficient_values = self.coefficients.resolve(coefficient_values)
+
         def _get(name):
             idx = self._bd_idx.get(name)
             if idx is None:
@@ -232,4 +246,5 @@ class SA_beta_decays:
             _get("eta3"),
             _get("Vud"),
             L,
+            *self._prefactors,
         )

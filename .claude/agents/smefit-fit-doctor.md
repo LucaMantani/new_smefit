@@ -126,7 +126,8 @@ Work through these in order; stop as soon as you have a confident root cause.
 5. **Only reproduce dynamically if steps 1–4 don't already explain it, and
    always reproduce as cheaply as possible.** Never re-run the user's full
    configuration to completion as the first repro attempt. Prefer, in order:
-   a. The `chi2_timing` action (`time_likelihood.yaml` template) to check
+   a. The `chi2_timing` action (optional in the `ultranest_fit.yaml` and
+      `blackjax_fit.yaml` templates) to check
       whether the likelihood itself is slow, before blaming the sampler.
    b. A reduced sampler config — lower `min_num_live_points` / `min_ess` /
       `n_live`, or add `-f32` — to get a fast pass/fail signal on whether the
@@ -152,7 +153,7 @@ Work through these in order; stop as soon as you have a confident root cause.
 - `Grep` for `Traceback`, `Error`, `Exception`, and `Unknown key` in any
   captured logs or scratch-run stdout/stderr.
 - `Read` on `fit_results.json`, `input/runcard.yaml`, and log files under
-  `individual_fits/`, `ultranest_logs/`, `blackjax_logs/`.
+  `ultranest_logs/`, `blackjax_logs/`.
 - `Glob` to locate output directories, log files, or `rge_matrix.pkl` when
   only a parent path is given rather than an exact output directory.
 - `Bash` for running `validate_runcard.py` / `smefit_db.py`, running a

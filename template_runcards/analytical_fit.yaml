@@ -17,6 +17,8 @@ rge:
 datasets:
   - {name: LEP1_EWPOs_2006, order: LO, group: LEP}
   - {name: LEP_Bhabha_2013, order: LO, group: LEP}
+  # Optional per-dataset rescaling of the stat, syst and theory (th) uncertainties:
+  # - {name: LEP_Bhabha_2013, order: LO, group: LEP, unc_scale: {stat: 0.5, syst: 0, th: 2}}
 
 # Coefficients to fit
 coefficients:

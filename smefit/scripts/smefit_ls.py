@@ -1,7 +1,7 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project NAME] [-c]
+    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project [NAME]] [-c]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -12,7 +12,8 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
                 Use --type {fit,report,misc} to filter by resource type.
 
 Use --project NAME to restrict the output to resources belonging to that project.
-If the name does not match any known project, an interactive list is shown instead.
+Use --project alone, or a name that does not match any known project, to choose
+one from an interactive list instead.
 
 Comments are hidden by default; use -c/--comments to show them.
 
@@ -234,6 +235,9 @@ def _bin_rows(bin_reg: dict, show_comments: bool = False):
 # Interactive project picker
 # ---------------------------------------------------------------------------
 
+# Value of --project when given without a name: choose from a list.
+_PICK_PROJECT = ""
+
 
 def _pick_project(projects: list) -> str | None:
     """Print a numbered project list and return the user's choice, or None."""
@@ -267,10 +271,13 @@ def _resolve_project(downloader, requested: str) -> str | None:
     """Validate *requested* against the registry's project list.
 
     Returns the validated project name, or a user-chosen one if *requested* was
-    not found. Returns None if the user cancels the interactive picker.
+    not found or is _PICK_PROJECT (bare --project). Returns None if the user
+    cancels the interactive picker.
     """
     registry = downloader.get_registry()
     projects = sorted(registry.get("projects", []))
+    if requested == _PICK_PROJECT:
+        return _pick_project(projects)
     if requested in projects:
         return requested
     print(
@@ -304,6 +311,10 @@ def _main_local(args) -> None:
 
     resource_type = args.resource_type
     project_filter = args.project if hasattr(args, "project") else None
+    if project_filter == _PICK_PROJECT:
+        project_filter = _pick_project(sorted(registry.get("projects", [])))
+        if project_filter is None:
+            sys.exit(0)
 
     def _filter_fits(fits):
         if project_filter is None:
@@ -390,9 +401,14 @@ def main():
     )
     parser.add_argument(
         "--project",
+        nargs="?",
+        const=_PICK_PROJECT,
         default=None,
         metavar="NAME",
-        help="Restrict output to resources belonging to this project.",
+        help=(
+            "Restrict output to resources belonging to this project. "
+            "Without NAME, choose the project from a list."
+        ),
     )
     parser.add_argument(
         "-c",

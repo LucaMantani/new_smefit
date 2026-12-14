@@ -1,4 +1,8 @@
-"""Tests for the ``smefit_ls`` CLI: the Comment column is shown only on request."""
+"""Tests for the ``smefit_ls`` CLI.
+
+The Comment column is shown only on request, and a bare ``--project`` lets the
+user choose the project from a list.
+"""
 
 from __future__ import annotations
 
@@ -17,11 +21,15 @@ COMMENT = "a comment only -c shows"
 
 REGISTRY = {
     "fits": {
-        "fit_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT},
-        "fit_b": {"created_at": "2026-01-02T00:00:00"},
+        "fit_a": {
+            "created_at": "2026-01-01T00:00:00",
+            "comment": COMMENT,
+            "project": "alpha",
+        },
+        "fit_b": {"created_at": "2026-01-02T00:00:00", "project": "beta"},
     },
     "reports": {"rep_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT}},
-    "projects": [],
+    "projects": ["beta", "alpha"],
 }
 MISC_REGISTRY = {"file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT}}
 BIN_REGISTRY = {
@@ -126,3 +134,74 @@ def test_flag_without_any_comment_adds_no_column(
     )
     assert "Comment" not in headers
     assert all(len(row) == len(headers) for row in plain)
+
+
+# ---------------------------------------------------------------------------
+# Bare --project: choose the project from a list
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def answers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replies to the project prompt, in order; an unexpected prompt fails."""
+    replies: list[str] = []
+
+    def reply(prompt: str = "") -> str:
+        assert replies, f"unexpected prompt: {prompt!r}"
+        return replies.pop(0)
+
+    monkeypatch.setattr("builtins.input", reply)
+    return replies
+
+
+@pytest.fixture
+def local_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    (tmp_path / server_utils.LOCAL_RESULTS_REGISTRY).write_text(json.dumps(REGISTRY))
+    monkeypatch.setattr(paths, "get_local_results_dir", lambda: tmp_path)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_bare_project_picks_from_the_list(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: list[str],
+    local_registry: None,
+    local: bool,
+) -> None:
+    answers.append("1")  # projects are listed sorted: 1. alpha, 2. beta
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "--project", *["--local"] * local)
+    assert "1. alpha" in out
+    assert "[alpha]" in out
+    assert "fit_a" in out
+    assert "fit_b" not in out
+    assert answers == []
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_bare_project_cancelled_prints_no_table(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: list[str],
+    local_registry: None,
+    local: bool,
+) -> None:
+    answers.append("")
+    with pytest.raises(SystemExit) as exc:
+        run(smefit_ls, monkeypatch, capsys, "fit", "--project", *["--local"] * local)
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "fit_a" not in out
+    assert "fit_b" not in out
+
+
+def test_named_project_needs_no_prompt(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answers: list[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "--project", "beta")
+    assert "fit_b" in out
+    assert "fit_a" not in out

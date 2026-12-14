@@ -82,6 +82,7 @@ smefit_ls bin --type fit   # filter by resource type: fit, report, or misc
 
 # Filter fits/reports/registry by project label
 smefit_ls fit --project linear_fits
+smefit_ls fit --project              # choose the project from a numbered list
 
 # Show the comment column (hidden by default); works with every resource type and --local
 smefit_ls fit -c

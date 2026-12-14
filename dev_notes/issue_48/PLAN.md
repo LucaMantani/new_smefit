@@ -36,16 +36,16 @@ is merged.**
 
 `fisher_information_matrices` and `total_fisher_information_matrix`
 (`smefit/fisher.py`) compute F = ½·∇²χ², the *observed* information. For a
-Gaussian χ² = rᵀC⁻¹r with residuals r = d − T(θ):
+Gaussian χ² = rᵀC⁻¹r with fixed, positive-definite covariance C and residuals
+r = d − T(θ), the decomposition is
 
     ½ ∇²χ² = JᵀC⁻¹J  −  Σₐ (C⁻¹r)ₐ · ∂²Tₐ/∂θ∂θ
 
 - **JᵀC⁻¹J** (J = ∂T/∂θ) is the Fisher (expected) information. It is positive
   semi-definite for every dataset at every point.
 - **The second term** is proportional to the residuals and has no fixed sign.
-  It is non-zero whenever the predictions are non-linear in the free
-  parameters of the fit: either through non-linear constraints like `y**2`,
-  or through quadratic EFT corrections (`use_quad: True`).
+  Non-linear constraints like `y**2` and quadratic EFT corrections
+  (`use_quad: True`) can both make it nonzero.
 
 ### What `y` is
 
@@ -64,10 +64,9 @@ calls everything in the `coefficients:` block a "coefficient", which is why
 the code and these notes treat `y` alongside OpWB and OpD.
 
 The Fisher information is always taken with respect to the free parameters
-of the fit, whatever they are. In any fit to UV couplings, where the Wilson
-coefficients are non-linear functions of the parameters (the direction of
-PR #158), the current code would give negative entries routinely. The fix is
-not specific to the template.
+of the fit, whatever they are. In fits to UV couplings, non-linear matching
+relations (as in PR #158) can therefore give negative observed diagonals or
+eigenvalues even when the EFT predictions are linear in the Wilson coefficients.
 
 ### Why `y` in particular
 
@@ -82,16 +81,16 @@ This is negative for every top dataset whose data lie above the SM along
 ∂²OtG/∂y² = 2), but its large JᵀC⁻¹J term from other datasets hides it in
 the total.
 
-This is not a numerical bug. Along `y`, y = 0 is a local *maximum* of each
-top dataset's χ²: the top data prefer OtG > 0, and moving y either way
-increases OtG. But it is not information, and it breaks the reading of the
-report tables as shares:
+For an OtG-only dataset that favours increasing OtG at y = 0, moving y
+either way increases OtG and initially lowers χ². The negative observed
+curvature describes a local maximum along y. Both report tables use that
+curvature.
 
 - `fisher_diagonals_normalised` (`smefit/tables.py`) can show negative entries
   and entries above 1, with no warning.
 - `global_information_matrix` gives negative shares. These are logged by
-  `_warn_on_negative_shares`, and a total matrix with negative curvature is
-  refused by `_check_invertible`. Both treat the symptom, not the cause.
+  `_warn_on_negative_shares`. `_check_invertible` rejects a sum of source
+  matrices with a flat or negative eigenvalue.
 
 ## Reproduction
 
@@ -120,11 +119,11 @@ Identical before and after merging `main`.
 - **37 of 72 sources** have a negative eigenvalue under the current code, with
   60 negative diagonal entries over OpD, OpWB and y.
 - **22 are top datasets that see only OtG**: exactly the mechanism above.
-  Their y entry is always twice their OpWB entry.
+  Their observed y diagonal is approximately twice their OpWB diagonal at
+  this point, where the residual term dominates.
 - **The other 15** (Higgs, diboson, LEP, ttZ) show it in OpD and OpWB too,
-  where the quadratic EFT terms contribute. So it is not only about `y`, and
-  the fix has to be the general JᵀC⁻¹J, not a special case for constrained
-  parameters.
+  where the quadratic EFT terms contribute. This motivates differentiating
+  the complete prediction in the proposed calculation.
 
 | Source | Entry | Current (½·Hessian) | Fisher (JᵀC⁻¹J) |
 |---|---|---|---|
@@ -134,12 +133,26 @@ Identical before and after merging `main`.
 | LEP_eeWW_198GeV | F_OpWB,OpWB | −0.008 | +0.013 |
 | CMS_ggF_aa_13TeV | smallest eigenvalue | −186 | ≈ 0 |
 
-- **The total barely changes.** Summed over sources, the diagonal agrees to
-  three digits and the smallest eigenvalue goes from 8.61·10³ to 8.65·10³.
-  The fix changes how the information is split among sources (Fisher table,
-  global information shares), and hardly changes the total or the PCA
-  spectrum built from it.
-- **The external `CMS_DYMee_13TeV` has no negative eigenvalue** here.
+The source sum in `real_template_check.py` uses each dataset's own covariance
+block. PCA uses the full covariance, including systematics shared across
+datasets. A separate check on SMEFiT `570492a` with `smefit_database`
+`b96febea` found 756 nonzero off-block entries (counting both triangles).
+At the same best fit, the two smallest-eigenvalue comparisons are
+
+| Matrix | Current ½·Hessian | Proposed, including the observed external |
+|---|---:|---:|
+| Sum of source matrices, used for global information shares | 8,607.72 | 8,648.85 |
+| Full likelihood, used for PCA | 8,607.74 | 8,648.85 |
+
+For the second row, the current calculation differentiates the complete χ².
+The proposed calculation uses all prediction rows in JᵀC⁻¹J with the full C,
+then adds the external half-Hessian. The smallest PCA eigenvalue changes by
+0.48% on this template.
+
+- **The external `CMS_DYMee_13TeV` has no negative eigenvalue** here. Its
+  smaller positive eigenvalue is 0.00481 using the observed half-Hessian
+  and 0.00145 using the Poisson expected information computed from its bin
+  means. A sign check alone cannot distinguish the two prescriptions.
 - The expected matrices have eigenvalues that are zero only up to round-off
   (down to about −1e−16). Tests must compare with a tolerance relative to the
   matrix scale, not with `>= 0`.
@@ -150,10 +163,9 @@ Identical before and after merging `main`.
   global best fit, one dataset's χ² can curve downward because that point is
   not that dataset's own minimum. The *total* χ² still curves upward there
   (on the template, total smallest eigenvalue +8.6·10³).
-- **When it happens:** only when the predictions are non-linear in the fit
-  parameters. With linear EFT predictions and no non-linear `expr`, χ² is
-  exactly quadratic, its Hessian is 2JᵀC⁻¹J everywhere, and the two
-  definitions coincide.
+- **For Gaussian data with fixed covariance,** the residual-curvature term
+  requires non-linear predictions. When the predictions are linear in the
+  free parameters, χ² is quadratic and its Hessian is 2JᵀC⁻¹J everywhere.
 - **Quadratic EFT terms do not prevent it; they are one of its causes.** One
   observable σ = σ_SM(1 + a·c + b·c²) measured at the SM gives
   χ² ∝ (a·c + b·c²)², with two minima (c = 0 and c = −a/b) and negative
@@ -167,11 +179,12 @@ Identical before and after merging `main`.
   would never leave it. In the template `OpBox = 100*y` adds a linear term
   that avoids this. Nested sampling copes with several minima; the Hessian fit
   assumes a single Gaussian peak.
-- **Consequence for this fix:** today a negative eigenvalue of the *total*
-  ½·Hessian makes `_check_invertible` raise in `global_information_matrix`,
-  which incidentally flags an evaluation point that is not a minimum (e.g.
-  gradient descent stuck). JᵀC⁻¹J is never negative, so switching the total
-  to it drops that signal. See "Open points".
+- **Convergence diagnostics:** today PCA checks the observed half-Hessian of
+  the full χ². The global information table checks the sum of the source
+  matrices, which omits cross-dataset correlations. Under option A even the
+  full report matrix can have a negative eigenvalue at a genuine minimum.
+  An optimizer diagnostic would need the observed curvature of the fitted
+  objective (see "Open points").
 
 ### Is an absolute value missing? Is the formula valid only at minima?
 
@@ -179,24 +192,24 @@ Identical before and after merging `main`.
   possible data of the curvature: I(θ) = E_data[½∇²χ²] = JᵀC⁻¹J. The residual
   term averages to zero, because data generated at θ have residuals of zero
   mean. Positivity comes from the form JᵀC⁻¹J. An absolute value would also
-  give wrong numbers: |½·H_yy| = 7.6 for the toy top dataset at y = 0, whose
-  true information on y is 0 (it sees only y², so it cannot tell y from −y).
+  give the toy top dataset |½·H_yy| = 7.6 at y = 0, where the slope of its
+  prediction vanishes.
 - **Not "only at minima" either.** ½∇²χ² equals JᵀC⁻¹J when the residual term
   vanishes: linear predictions, or data exactly equal to the predictions at
-  the point. Equivalently, **JᵀC⁻¹J at θ is the curvature of the χ² computed
-  with Asimov data generated at θ**, for which θ is every dataset's own
-  minimum. This is a good one-line explanation for the `fisher.py` docstring.
-- At the best fit, the *total* ½∇²χ² is positive (a minimum) and close to the
-  Fisher information if the fit is good (template: 8.61·10³ vs 8.65·10³);
-  this is why `hessian_fit` keeps it. A single dataset is generally not at its
-  own minimum there, so its matrix is not.
+  the point. Equivalently, **JᵀC⁻¹J at θ is half the Hessian of χ² with
+  Asimov data generated at θ**. Each Gaussian dataset has a minimum there.
+- At a minimum, the full observed half-Hessian is positive
+  semidefinite. `hessian_fit` uses it for the local Gaussian approximation
+  to the fitted likelihood. The size of the residual-curvature term determines
+  how closely the observed and expected matrices agree.
 
 ### Doesn't JᵀC⁻¹J bring us back to linear fits?
 
 - It is local: the quadratic terms enter through the slope at the evaluation
-  point, J(θ) = L + 2Qθ (and the chain rule through `expr`, e.g.
-  ∂OtG/∂y = 2y). **At the SM point it is exactly the linear fit's Fisher.**
-- At the template's best fit it is not: the quadratic terms change the total
+  point, J(θ) = L + 2Qθ for symmetric Q (and the chain rule through `expr`,
+  e.g. ∂OtG/∂y = 2y). At zero Wilson coefficients the Gaussian data Fisher
+  agrees with the linear EFT calculation at the same point.
+- At the template's best fit the quadratic terms change the total
   diagonal by 0.05 % (OpD), 0.6 % (OpWB) and 6 % (y). The 6 % comes from
   OpBox = 100·y ≈ 0.5 at the best fit; the largest per-dataset changes are in
   the Higgs signal strengths (ATLAS/CMS SSinc).
@@ -220,18 +233,17 @@ Identical before and after merging `main`.
   only OtG = y² + 0.5·OpWB², both entries give the same I_OtG ≈ 165:
   F_yy = 0.0174 = (2y)²·I_OtG at y = 0.00514, and
   F_OpWB,OpWB = 4.63·10⁻⁵ = (OpWB)²·I_OtG at OpWB = 0.00053.
-- **No linear term ⇒ zero at g = 0, and correctly so.** For tree-level
-  matching c ∝ g²/M², ∂c/∂g = 2g/M² vanishes at g = 0, so
-  I_g = 4g²·I_c/M⁴ = 0 there for every dataset. The predictions do not change
-  to first order in g; with data at the SM, χ² − χ²_min grows like g⁴, so there
-  is no Gaussian information on g at that point.
+- **No linear term ⇒ zero at g = 0.** For tree-level matching c = g²/M²,
+  ∂c/∂g = 2g/M² vanishes at g = 0, so the expected information
+  I_g = 4g²·I_c/M⁴ vanishes there. For a dataset sensitive to c at first
+  order, SM Asimov data give χ² − χ²_min proportional to g⁴ at leading order.
 - **The current definition does not rescue this.** At g = 0 it gives
   ½ ∂²χ²/∂g² = −2·rᵀC⁻¹L/M², the residual term alone: pure data fluctuation,
   either sign, zero for SM Asimov data. Shares built from it are ratios of
   fluctuations.
-- **In the report**, such a parameter triggers the 0/0 message in the Fisher
-  table and the flat-direction error in the global information table (plan
-  step 3), which is the honest outcome.
+- **In a data-only report**, such a parameter has an undefined row in the
+  Fisher table and makes the global information matrix singular. The
+  likelihood can still bound g through its quartic dependence (plan step 3).
 - **What gives meaningful numbers for such models:**
   - the information on the Wilson coefficients, or on g², where the
     dependence is linear, translated to g with the chain rule ("how much does
@@ -240,7 +252,8 @@ Identical before and after merging `main`.
     (I_g = 4ĝ²·I_c/M⁴), keeping in mind that such posteriors are often
     symmetric in ±g or pile up at g = 0;
   - the posterior-averaged Fisher of issue #208, which gives
-    E[4g²]·I_c/M⁴: non-zero, and growing with how far the posterior extends.
+    4 E[g² I_c(c(g))]/M⁴ for c = g²/M². The average can be positive even
+    for a posterior centred on zero.
 
 ### What the SMEFiT papers define (literature check, 2026-12-14)
 
@@ -287,7 +300,7 @@ Identical before and after merging `main`.
 
 | | Current: ½·Hessian of each source's χ² | Proposed: JᵀC⁻¹J for data, ½·Hessian for externals |
 |---|---|---|
-| Name in statistics | observed information | Fisher (expected) information |
+| Statistic reported | observed information | Fisher (expected) information for Gaussian data, observed information for externals |
 | Data-based source | JᵀC⁻¹J − Σₐ (C⁻¹r)ₐ ∂²Tₐ | JᵀC⁻¹J |
 | Depends on the measured values | yes, through the residuals r | no: only on the slopes of the predictions and the covariance |
 | Can be negative | yes, when predictions are non-linear and r ≠ 0 | no |
@@ -320,19 +333,39 @@ next to the total (7.3·10⁴ on y). Where nothing pins the non-linear parameter
 through a linear dependence, the effect is large: in the toy the top dataset's
 −7.6 outweighs the Higgs dataset's +5.
 
+### A negative row total at a joint minimum
+
+The template's three row totals are positive. For a counterexample under
+option A, take two independent unit-variance Gaussian residuals, c and
+1 + c², and an external likelihood with χ²_ext(c) = (1 − c²)².
+
+    χ²_data(c) = c² + (1 + c²)²
+    χ²_ext(c)  = (1 − c²)²
+    χ²_fit(c)  = 2 + c² + 2c⁴
+
+The unique minimum is c = 0. The Gaussian residual slopes are 1 and 0, so
+the expected data contribution is +1. The observed external half-Hessian is
+−2. Dividing by their sum of −1 would assign the data −100% and the external
++200%, even though the full observed half-Hessian is +1. Multiplying the
+external χ² by ½ instead gives exact cancellation and division by zero.
+Both cases need an explicit outcome in the normalised Fisher table.
+
 ## Plan
 
 1. **Each chi2 computes its own Fisher information.** Add
    `Chi2.fisher_information(point)` (`smefit/chi2.py`), in the spirit of
    `Chi2.whitened`:
-   - Data-based chi2s, built by `build_chi2` and `build_datasets_chi2`, return
-     JᵀC⁻¹J, with J = ∂T/∂θ restricted to the dataset's rows.
-   - The total chi2 assembled in `smefitConfig._build_chi2_impl`
-     (`smefit/config.py`) returns its data part plus the matrices of its
-     external parts.
+   - In `build_datasets_chi2`, dataset k uses Jₖᵀ(Cₖₖ)⁻¹Jₖ, with Jₖ
+     restricted to its rows and Cₖₖ its marginal covariance block.
+   - The data contribution to the total uses JᵀC⁻¹J with the full fit
+     covariance, as `build_chi2` does for the data likelihood.
+     `smefitConfig._build_chi2_impl` adds each external contribution once
+     and supports external-only fits.
    - Any other chi2 (black box, externals) falls back to ½·Hessian.
    - Simplest wiring: an optional `fisher_fn` argument to `Chi2`, with `None`
      meaning ½·Hessian.
+   - Preserve the choice in `Chi2.whitened`. For physical parameters
+     c = Ww + s, its matrix at w is Wᵀ F(Ww + s) W.
    - **Constraint from PR #189:** do not build one `jax.jacfwd` per dataset,
      and do not slice J per dataset in `jnp`. Each new `jax.jacfwd`/`jax.jit`
      wrapper compiles separately, and so does every eager `jnp` op on a block
@@ -347,29 +380,39 @@ through a linear dependence, the effect is large: in the toy the top dataset's
    - This is also lighter than today, where every source compiles its own
      `jax.hessian`.
 2. **`smefit/fisher.py` uses it.** `fisher_information_matrices` and
-   `total_fisher_information_matrix` switch together: the PCA-basis identity in
-   `_fisher_in_pca_basis` (rotated per-source matrices sum to
-   `diag(pca.eigenvalues)`) holds only if both use the same definition. Update
-   the docstrings in `fisher.py` and `pca.py`, which define F = ½·∇²χ².
-   The docstring of `global_information_matrix` has a paragraph presenting
-   negative shares as expected with quadratic corrections: rewrite it (negative
-   shares can then only come from externals).
-   - `hessian_fit` (`smefit/hessian_fit.py`) is **not** changed: its Gaussian
-     approximation around the best fit needs the true Hessian there.
-3. **Downstream effects:**
-   - Shares from data-based sources become non-negative, so
-     `_warn_on_negative_shares` only matters for externals.
-   - `fisher_diagonals_normalised` divides 0 by 0 when no source constrains a
-     coefficient at the evaluation point. It should log which coefficient
-     instead of quietly writing NaN.
-   - A parameter that enters *only* non-linearly (e.g. `y` only through `OtG`,
-     at y = 0) now makes `_check_invertible` raise its flat-direction error.
-     That is correct: no source carries information on it at that point. Say
-     so in the docstring. (Not the case in the template, where `OpBox = 100*y`
-     gives `y` a linear dependence.)
-   - The negative-curvature branch of `_check_invertible` can no longer
-     trigger for data-only fits; see "Open points" for what replaces it.
-4. **Tests** (`tests/test_fisher.py`):
+   `total_fisher_information_matrix` use the new method at the same point.
+   PCA diagonalises the full matrix. With block-diagonal data covariance
+   the rotated source matrices sum to `diag(pca.eigenvalues)`. With shared
+   systematics, preserve the distinction between the full matrix and the sum
+   of independently inverted blocks. `hessian_fit` continues to use the
+   observed half-Hessian of the full χ² for its Gaussian approximation.
+3. **Report behaviour under the proposed definition.**
+   - Identify the external sources using observed information in Fisher,
+     global-information and PCA reports, including when a source is grouped.
+     Label the prescription even when every eigenvalue is positive.
+   - For each row of `fisher_diagonals_normalised`, let D be the sum of its
+     source diagonals and A the sum of their absolute values. Use source
+     diagonals in the displayed basis before grouping so cancellation within a
+     group can be identified. If A = 0, mark the row undefined and name the
+     coefficient with all-zero contributions. If A > 0 and D is negative,
+     zero, or positive only within round-off relative to A, mark the row
+     undefined and report the signed total. Otherwise divide by D and retain
+     any signed shares. This keeps small, uniformly positive rows meaningful.
+   - The Fisher heatmap should mask undefined rows and extend its colour
+     range to cover finite negative shares and shares above 100% when present.
+   - `global_information_matrix` splits a local variance estimate obtained
+     by inverting the sum of the source matrices. Its interpretation depends
+     on the covariance blocks and external prescription used. Keep the
+     positive-definiteness check on that sum and the warning for negative
+     shares. In a nonlinear fit, the posterior variance can differ from this
+     local estimate.
+   - Update PCA summaries and errors as well as docstrings. A zero expected
+     eigenvalue for Gaussian data means zero first-order sensitivity in that
+     direction at that point. A small eigenvalue below the threshold indicates
+     weak local sensitivity. Quartic dependence can still constrain the
+     posterior width. For a materially negative mixed matrix, explain the
+     observed external contribution and the unavailable Gaussian width.
+4. **Tests.**
    - A test for this issue: an `OtG = y**2 + ...` constraint with data above
      the SM must give per-dataset matrices with no negative eigenvalues (beyond
      round-off), and F_yy = 0 at y = 0 (the current code gives −7.6).
@@ -380,13 +423,31 @@ through a linear dependence, the effect is large: in the toy the top dataset's
    - `test_fisher_uses_best_fit_point` uses a black-box `Chi2`, so it now
      checks the fallback (13 at c = 1). Add a data-based version, where the
      expected value is 9.
-   - Total Fisher with externals = data part + external fallback.
-   - Option A: an external whose ½·Hessian has a negative eigenvalue logs a
-     warning naming it.
-   - A test that building the per-dataset Fisher matrices does not compile once
-     per dataset (same approach as `tests/test_loading_compilations.py`).
-   - Fix the "F = 0.5·H" comments in `tests/test_pca.py` and
-     `tests/test_fitcontext.py`.
+   - In `tests/test_fisher.py`, add a nonlinear two-dataset case with
+     cross-dataset covariance. Compare the total with a direct full-C
+     contraction and each source with its block contraction. Exercise the
+     PCA rotation with and without the correlation.
+   - For a mixed fit, check the full data contraction plus an independently
+     computed external half-Hessian. For an external-only fit, check the
+     fallback by itself. A loaded external with positive curvature should
+     appear in the report's fallback list. A materially negative eigenvalue
+     should also trigger a warning naming the external.
+   - Count compilations while evaluating per-dataset matrices at one point
+     for several dataset shapes. Follow `tests/test_loading_compilations.py`
+     and check that all Gaussian datasets share the compiled Jacobian.
+   - In `tests/test_fitcontext.py`, replace the observed-Hessian expectations
+     for the per-source, full, per-fit, grouped-external and PCA outputs.
+     Compute the expected data matrix from the model Jacobian and covariance
+     at each stored point. At the existing nonlinear fixture's stored best
+     fit, the observed spectrum is approximately (−14.28, 684.58) and the
+     expected spectrum is (0, 275.48) to numerical precision. Require PCA to
+     succeed and flag one locally flat direction there. In `tests/test_pca.py`,
+     retain the rejection of a materially negative matrix and check the
+     revised diagnostic.
+   - Exercise table and heatmap rows with zero contributions, exact and
+     near cancellation, and a negative total (the joint-minimum example).
+     Include cancellation within a group. With diagonals +2 and −1 the
+     positive total gives 200% and −100%, both visible in the heatmap.
    - Comparisons with zero use a tolerance relative to the matrix scale.
 5. **Docs and checks:**
    - Update the Fisher wording in the `smefit-analysis` and `smefit-dev`
@@ -394,8 +455,10 @@ through a linear dependence, the effect is large: in the toy the top dataset's
    - Run `python scripts/generate_skill_reference.py` to check nothing is
      stale (no new runcard key is planned).
    - Run `pytest -m "not slow"` and `pre-commit run --all-files`.
-   - Re-run `real_template_check.py` and the template report, and confirm the
-     Fisher table has no negative entries from data-based sources.
+   - Re-run `real_template_check.py` as a reference and compare the actual
+     report providers against it. Check the source shares and the external
+     label on `report.yaml`. Compare the production PCA spectrum against a
+     separate full-covariance contraction plus the external half-Hessian.
 
 ## External likelihoods: option A (decided 2026-12-14)
 
@@ -403,9 +466,11 @@ Externals expose only `compute_chi2(coeffs)` and `num_data`
 (`smefit/external_chi2.py`), so smefit cannot form JᵀC⁻¹J for them. The
 template's `CMS_DYMee_13TeV` is not even Gaussian: it is a Poisson likelihood.
 
-- **Option A (chosen):** keep ½·Hessian for externals, and log a warning
-  naming the source whenever its matrix has a negative eigenvalue. On the
-  template that warning stays silent: the external is not affected.
+- **Option A (chosen).** Keep ½·Hessian for externals and warn when a
+  source's matrix has a negative eigenvalue beyond numerical tolerance.
+  The proposed report also identifies each fallback by source. The template's
+  Drell–Yan external illustrates why the label matters even when the warning
+  is silent.
 - **Option B (possible follow-up, separate PR):** an optional
   `fisher_information(coeffs)` method in the external-module interface, used
   when present (e.g. Σ ∂t ∂t / t for the Poisson Drell–Yan modules). It
@@ -426,38 +491,37 @@ of a quadratic fit:
 
     F̄ = E_posterior[ J(θ)ᵀ C⁻¹ J(θ) ]
 
-- With J = L + 2Qθ it contains 4·E[(Qθ)ᵀC⁻¹(Qθ)], so the quadratic terms
-  count according to how far the posterior extends, even when it is centred
-  on the SM.
-- Never negative; adds up over datasets, so the shares and the PCA identity
-  still work; reduces to the point Fisher for a narrow posterior or a linear
-  model.
+- With symmetric Q and J = L + 2Qθ it contains 4·E[(Qθ)ᵀC⁻¹(Qθ)]. The
+  quadratic terms then contribute according to how far the posterior extends,
+  even when it is centred on the SM.
+- The Gaussian data contribution stays positive semidefinite under averaging.
+  Additivity across datasets still requires block-diagonal covariance when
+  each dataset uses its own covariance block. A linear model gives the same
+  Fisher at every point. A narrow posterior approaches the point Fisher.
 - Same idea as the prior-averaged Fisher information in the Bayesian
   Cramér–Rao bound (Van Trees inequality).
 - Needs posterior samples, so it works only under `fitcontext` (on a fit that
   has run), not with gradient descent alone.
-- Strongest motivation: UV models with no linear term (c ∝ g²), where the
-  point Fisher on g is exactly zero at the SM and the average, E[4g²]·I_c/M⁴,
-  is not (see "UV parameters that enter only through matching relations").
+- Strongest motivation: UV models with c = g²/M², where the point Fisher on
+  g vanishes at the SM. The average 4 E[g² I_c(c(g))]/M⁴ can be positive.
+  I_c can be taken outside the expectation when it is constant over the samples.
   Not yet posted on #208.
-- Ties to SMEFiT's published definition (Eq. 3.10 of arXiv:2105.00006 averages
-  over coefficient samples): posted as a comment on #208 on 2026-12-14.
-- It builds on `Chi2.fisher_information(point)` from this branch: the average
-  is that function evaluated on the samples.
+- For the comparison with the coefficient average in Eq. (3.10) of
+  arXiv:2105.00006, see "What the SMEFiT papers define".
+- The proposed data calculation could reuse `Chi2.fisher_information(point)`
+  on the samples. For externals, averaging the option A fallback would
+  average observed Hessians and would inherit their sign ambiguity.
 
 ## Open points
 
-0. **Which definition to use** (on hold, 2026-12-14): to be decided with the
-   collaborators. Keeping ½·Hessian means issue #48 is closed by documenting
-   and warning about negative entries rather than removing them; switching to
-   JᵀC⁻¹J is the plan above. Note that JᵀC⁻¹J equals the linear fit's Fisher
-   only at the SM point: at the template's best fit the quadratic terms change
-   its total diagonal by up to 6 % (y). In the terms of the SMEFiT papers:
-   keeping ½·Hessian means keeping Eq. (3.10) of arXiv:2105.00006 as written;
-   switching means Eq. (3.4) with the expectation over data, consistent with
-   the Cramér–Rao bound (3.5) (see "What the SMEFiT papers define").
-1. **Check that the evaluation point is a minimum** (proposed 2026-12-14, not
-   decided). Since the total switches to JᵀC⁻¹J, keep computing the smallest
+0. **Which quantity should the report publish?** Still open with collaborators.
+   The observed half-Hessian describes the local shape of the measured χ².
+   Keeping it calls for documenting signed source contributions. The proposed
+   JᵀC⁻¹J describes local expected sensitivity for Gaussian data, with the
+   named external fallback above. A comparison with a published result
+   should specify whether it used a point evaluation or a coefficient average.
+1. **Check that the evaluation point is a minimum**.
+   Since the total switches to JᵀC⁻¹J, keep computing the smallest
    eigenvalue of the total ½·Hessian at the evaluation point and warn when it
    is negative ("this point is not a minimum of the χ²; gradient descent may
    not have converged"). To decide:

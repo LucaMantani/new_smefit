@@ -84,6 +84,9 @@ smefit_ls bin --type fit   # filter by resource type: fit, report, or misc
 smefit_ls fit --project linear_fits
 smefit_ls fit --project              # choose the project from a numbered list
 
+# Show only resources uploaded by someone (case-insensitive; `bin`: deleted by)
+smefit_ls fit --user Alice
+
 # Show only resources whose name contains a pattern (case-insensitive)
 smefit_ls fit --grep FCCee
 
@@ -97,7 +100,7 @@ smefit_ls fit -c
 smefit_ls registry --server public
 ```
 
-Every option has a short form: `-s/--server`, `-p/--project`, `-g/--grep`,
+Every option has a short form: `-s/--server`, `-p/--project`, `-u/--user`, `-g/--grep`,
 `-n/--last`, `-t/--type`, `-c/--comments`, `-l/--local` (e.g. `smefit_ls fit -p linear_fits -c`).
 
 `smefit_ls registry` output example:

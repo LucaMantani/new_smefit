@@ -1,8 +1,8 @@
 """Tests for the ``smefit_ls`` CLI.
 
 The Comment column is shown only on request, a bare ``--project`` lets the
-user choose the project from a list, ``--grep`` filters by name and ``--last``
-lists the most recent resources first.
+user choose the project from a list, ``--user`` and ``--grep`` filter by
+uploader and name, and ``--last`` lists the most recent resources first.
 """
 
 from __future__ import annotations
@@ -27,14 +27,19 @@ REGISTRY = {
             "comment": COMMENT,
             "project": "alpha",
             "has_rge": True,
+            "uploaded_by": "Alice",
         },
-        "fit_b": {"created_at": "2026-01-02T00:00:00", "project": "beta"},
+        "fit_b": {
+            "created_at": "2026-01-02T00:00:00",
+            "project": "beta",
+            "uploaded_by": "Bob",
+        },
     },
     "reports": {"rep_a": {"created_at": "2026-01-01T00:00:00", "comment": COMMENT}},
     "projects": ["beta", "alpha"],
 }
 MISC_REGISTRY = {
-    "file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT},
+    "file.pkl": {"uploaded_at": "2026-01-01", "comment": COMMENT, "uploaded_by": "Bob"},
     "later.pkl": {"uploaded_at": "2026-02-01"},
 }
 BIN_REGISTRY = {
@@ -42,6 +47,7 @@ BIN_REGISTRY = {
         "resource_type": "fit",
         "resource_name": "old",
         "deleted_at": "2026-01-01T00:00:00",
+        "deleted_by": "Alice",
         "comment": COMMENT,
     }
 }
@@ -482,3 +488,87 @@ def test_select_puts_undated_entries_last_and_breaks_ties_by_name(
         "older",
         "undated",
     ]
+
+
+# ---------------------------------------------------------------------------
+# -u/--user: filter by uploader
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["-u", "--user"])
+def test_user_filters_fits_ignoring_case(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", flag, "bob")
+    assert "Fits (1) [by bob]" in out
+    assert "fit_b" in out
+    assert "fit_a" not in out
+    # A fit missing from the registry has no uploader.
+    assert "fit_x" not in out
+
+
+def test_user_is_an_exact_match(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert "Fits (0) [by Bo]" in run(smefit_ls, monkeypatch, capsys, "fit", "-u", "Bo")
+
+
+def test_user_filters_the_registry(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "registry", "-u", "Alice")
+    assert "Fits (1) [by Alice]" in out
+    assert "Reports (0) [by Alice]" in out
+
+
+def test_user_combines_with_the_other_filters(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(
+        smefit_ls, monkeypatch, capsys, "fit", "-p", "beta", "-u", "Bob", "-g", "b"
+    )
+    assert "Fits (1) [beta] [by Bob] [~b]" in out
+
+
+def test_user_filters_misc(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "misc", "-u", "Bob")
+    assert "misc/ (1 entries) [by Bob]" in out
+    assert "file.pkl" in out
+    assert "later.pkl" not in out
+
+
+@pytest.mark.parametrize(("user", "count"), [("alice", 1), ("Bob", 0)])
+def test_user_filters_the_bin_by_deleter(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    user: str,
+    count: int,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "bin", "-u", user)
+    assert f"Bin ({count} entries) [by {user}]" in out
+
+
+def test_user_filters_local_listings(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    local_registry: None,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "-l", "-u", "alice")
+    assert "Local fits (1) [by alice]" in out
+    assert "fit_a" in out
+    assert "fit_b" not in out

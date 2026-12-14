@@ -1,8 +1,8 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-g PATTERN] [-n N]
-              [-t TYPE] [-c] [-l]
+    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-u NAME] [-g PATTERN]
+              [-n N] [-t TYPE] [-c] [-l]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -15,6 +15,9 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
 Use -p/--project NAME to restrict the output to resources belonging to that project.
 Use -p alone, or a name that does not match any known project, to choose
 one from an interactive list instead.
+
+Use -u/--user NAME to show only resources uploaded by NAME (in the bin: deleted
+by NAME), ignoring case.
 
 Use -g/--grep PATTERN to show only resources whose name contains PATTERN
 (case-insensitive).
@@ -243,6 +246,11 @@ def _matches(name: str, pattern: str | None) -> bool:
     return pattern is None or pattern.lower() in name.lower()
 
 
+def _by_user(meta: dict, user: str | None, key: str = "uploaded_by") -> bool:
+    """True if *user* is None or is the *key* of *meta*, ignoring case (-u/--user)."""
+    return user is None or (meta.get(key) or "").lower() == user.lower()
+
+
 def _select(entries: dict, last: int | None, date_key: str) -> dict:
     """Order *entries* for display: by name, or with *last* the newest *last* first.
 
@@ -257,10 +265,15 @@ def _select(entries: dict, last: int | None, date_key: str) -> dict:
 
 
 def _filter_suffix(
-    project: str | None, pattern: str | None, last: int | None = None
+    project: str | None,
+    pattern: str | None,
+    last: int | None = None,
+    user: str | None = None,
 ) -> str:
-    """Table-title suffix naming the active project, name and recency filters."""
+    """Table-title suffix naming the active project, user, name and recency filters."""
     suffix = f" [{project}]" if project else ""
+    if user is not None:
+        suffix += f" [by {user}]"
     if pattern is not None:
         suffix += f" [~{pattern}]"
     if last is not None:
@@ -366,6 +379,7 @@ def _main_local(args) -> None:
             k: v
             for k, v in fits.items()
             if _matches(k, args.grep)
+            and _by_user(v, args.user)
             and (project_filter is None or v.get("project") == project_filter)
         }
         return _select(selected, args.last, "created_at")
@@ -375,11 +389,12 @@ def _main_local(args) -> None:
             k: v
             for k, v in reports.items()
             if _matches(k, args.grep)
+            and _by_user(v, args.user)
             and (project_filter is None or v.get("project") == project_filter)
         }
         return _select(selected, args.last, "created_at")
 
-    title_suffix = _filter_suffix(project_filter, args.grep, args.last)
+    title_suffix = _filter_suffix(project_filter, args.grep, args.last, args.user)
     print(f"\n  {_dim(str(local_results_dir / 'registry.json'))}")
 
     if resource_type in ("registry", "fit", "report", "rge"):
@@ -468,6 +483,16 @@ def main():
         ),
     )
     parser.add_argument(
+        "-u",
+        "--user",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Show only resources uploaded by NAME (in the bin: deleted by NAME), "
+            "ignoring case."
+        ),
+    )
+    parser.add_argument(
         "-g",
         "--grep",
         default=None,
@@ -529,6 +554,7 @@ def main():
                 k: v
                 for k, v in fits.items()
                 if _matches(k, args.grep)
+                and _by_user(v, args.user)
                 and (project_filter is None or v.get("project") == project_filter)
             }
             return _select(selected, args.last, "created_at")
@@ -538,11 +564,12 @@ def main():
                 k: v
                 for k, v in reports.items()
                 if _matches(k, args.grep)
+                and _by_user(v, args.user)
                 and (project_filter is None or v.get("project") == project_filter)
             }
             return _select(selected, args.last, "created_at")
 
-        title_suffix = _filter_suffix(project_filter, args.grep, args.last)
+        title_suffix = _filter_suffix(project_filter, args.grep, args.last, args.user)
 
         if args.resource_type == "registry":
             registry = downloader.get_registry()
@@ -581,7 +608,7 @@ def main():
                 {r: registry["fits"][r] for r in resources if r in registry["fits"]}
             )
             _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
-            if not project_filter and args.last is None:
+            if not project_filter and args.last is None and args.user is None:
                 for r in sorted(resources):
                     if r not in registry["fits"] and _matches(r, args.grep):
                         print(f"  {_bold(r)}  {_dim('(not in registry)')}")
@@ -604,12 +631,13 @@ def main():
                         e: misc_reg.get(e, {})
                         for e in downloader.list_resources("misc")
                         if _matches(e, args.grep)
+                        and _by_user(misc_reg.get(e, {}), args.user)
                     },
                     args.last,
                     "uploaded_at",
                 )
             )
-            suffix = _filter_suffix(None, args.grep, args.last)
+            suffix = _filter_suffix(None, args.grep, args.last, args.user)
             _table(
                 f"misc/ ({len(entries)} entries){suffix}",
                 *_misc_rows(entries, misc_reg, args.comments),
@@ -629,12 +657,13 @@ def main():
                     k: v
                     for k, v in bin_reg.items()
                     if _matches(v.get("resource_name", k), args.grep)
+                    and _by_user(v, args.user, "deleted_by")
                 },
                 args.last,
                 "deleted_at",
             )
             type_suffix = f" [{args.bin_type}]" if args.bin_type else ""
-            type_suffix += _filter_suffix(None, args.grep, args.last)
+            type_suffix += _filter_suffix(None, args.grep, args.last, args.user)
             _table(
                 f"Bin ({len(bin_reg)} entries){type_suffix}",
                 *_bin_rows(bin_reg, args.comments),

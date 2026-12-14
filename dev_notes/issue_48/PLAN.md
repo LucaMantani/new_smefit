@@ -242,6 +242,47 @@ Identical before and after merging `main`.
   - the posterior-averaged Fisher of issue #208, which gives
     E[4g²]·I_c/M⁴: non-zero, and growing with how far the posterior extends.
 
+### What the SMEFiT papers define (literature check, 2026-12-14)
+
+- **No meaning is given to negative values:** neither paper below contains
+  the word "negative".
+- **Ethier et al. 2021** (arXiv:2105.00006, Sect. 3):
+  - Eq. (3.4): Iᵢⱼ(c) = −E[∂² ln f(σ_exp|c)/∂cᵢ∂cⱼ], with the Cramér–Rao
+    bound C ≥ I⁻¹ in Eq. (3.5), citing information geometry (Brehmer, Kling,
+    Plehn, Tait, arXiv:1712.02350).
+  - Eq. (3.10) writes the second derivative out with quadratic EFT terms:
+    (σₘ,ᵢ + Σ cₗσₘ,ᵢₗ)(σₘ,ⱼ + …)/δ² + σₘ,ᵢⱼ(σₘ^th − σₘ^exp)/δ², i.e.
+    JᵀC⁻¹J plus the residual term. **This is exactly what smefit computes
+    now** (at the best fit, with the full covariance).
+  - The expectation "can be evaluated by averaging over the N_rep replicas (or
+    N_spl samples) that provide a sampling of the probability density in the
+    space of coefficients".
+  - Fig. 3.1, quadratic panel: "evaluated using the best-fit values of the
+    corresponding global baseline fit".
+- **SMEFiT toolbox paper** (arXiv:2302.06660, Eq. 10): same definition, with E
+  described as "the expectation value over the Wilson coefficients", evaluated
+  "in terms of the full covariance matrix".
+- **The two equations use different expectations.** In Eq. (3.4) and the
+  Cramér–Rao bound the expectation is over the *data* at fixed c, as in the
+  cited information-geometry work: then E[σ^exp] = σ^th(c), the residual term
+  averages to zero and Eq. (3.10) reduces to JᵀC⁻¹J. The bound (3.5) only
+  holds for that definition; a matrix with negative entries cannot bound a
+  covariance. Eq. (3.10) keeps the residual term because the expectation is
+  reinterpreted as an average over coefficient samples with the data held
+  fixed, then evaluated at a single point.
+- **So the papers' starting point (Eq. 3.4 with the bound) supports JᵀC⁻¹J**;
+  only the explicit formula (3.10) keeps the extra term.
+- **Statistics literature:** the current quantity is the *observed
+  information*. Efron & Hinkley (1978, Biometrika 65:457) argued for preferring
+  it to the expected information, but for the full likelihood at its maximum,
+  where it is positive. No source found that gives a meaning to negative values
+  of one dataset's share of the curvature; the natural reading is that the
+  dataset's χ² curves downward at the point (tension, shape), not information.
+- **Issue #208 combines the two ingredients:** first the expectation over data
+  (JᵀC⁻¹J at each point), then the average over posterior samples that the
+  2021 paper describes. Posted as a comment on #208:
+  https://github.com/LucaMantani/new_smefit/issues/208#issuecomment-7694810044
+
 ## Current vs proposed
 
 | | Current: ½·Hessian of each source's χ² | Proposed: JᵀC⁻¹J for data, ½·Hessian for externals |
@@ -398,7 +439,9 @@ of a quadratic fit:
 - Strongest motivation: UV models with no linear term (c ∝ g²), where the
   point Fisher on g is exactly zero at the SM and the average, E[4g²]·I_c/M⁴,
   is not (see "UV parameters that enter only through matching relations").
-  Not yet added to the issue text.
+  Not yet posted on #208.
+- Ties to SMEFiT's published definition (Eq. 3.10 of arXiv:2105.00006 averages
+  over coefficient samples): posted as a comment on #208 on 2026-12-14.
 - It builds on `Chi2.fisher_information(point)` from this branch: the average
   is that function evaluated on the samples.
 
@@ -409,7 +452,10 @@ of a quadratic fit:
    and warning about negative entries rather than removing them; switching to
    JᵀC⁻¹J is the plan above. Note that JᵀC⁻¹J equals the linear fit's Fisher
    only at the SM point: at the template's best fit the quadratic terms change
-   its total diagonal by up to 6 % (y).
+   its total diagonal by up to 6 % (y). In the terms of the SMEFiT papers:
+   keeping ½·Hessian means keeping Eq. (3.10) of arXiv:2105.00006 as written;
+   switching means Eq. (3.4) with the expectation over data, consistent with
+   the Cramér–Rao bound (3.5) (see "What the SMEFiT papers define").
 1. **Check that the evaluation point is a minimum** (proposed 2026-12-14, not
    decided). Since the total switches to JᵀC⁻¹J, keep computing the smallest
    eigenvalue of the total ½·Hessian at the evaluation point and warn when it

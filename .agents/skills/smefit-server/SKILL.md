@@ -147,15 +147,20 @@ with `--no-deps` and runs `smefit_report_website`.
 - **Read-only.** It only reads, through `_get_client(server, need_write=False)`:
   the same server choice as every other command.
 - **Tarballs are untrusted.** Extraction validates the whole archive first and
-  accepts only plain files and directories under `<name>/`. Links, absolute
-  paths and `..` reject the report. A rejected, corrupt or missing report is
-  listed as unavailable; the build goes on.
+  accepts only plain files and directories under a single top-level folder.
+  Links, absolute paths, `..`, files outside that folder and several top-level
+  folders reject the report. A rejected, corrupt or missing report is listed as
+  unavailable; the build goes on.
+- **The top-level folder's name is not checked.** It is the name the report was
+  uploaded under, and `rename` (`smefit_mv`) moves the tarball without
+  repacking it, so it can differ from the report's current name. The folder is
+  stripped and the report published as `<current name>/`.
 - **A failed download fails the build.** It is deliberately not caught per
   report, so a server outage cannot deploy a site of "unavailable" reports.
 - **What is kept**: `KEPT_SUFFIXES` (html, css, js, images, csv, pdf). Reports
   link every figure to its PDF, so PDFs stay.
 - **It depends on the upload layout**: `_remote_path("report", name)`, a
-  tarball whose top folder is `<name>/` (`_compress(..., arcname=resource_name)`)
+  tarball with one top-level folder (`_compress(..., arcname=resource_name)`)
   and `_RESOURCE_MARKERS["report"]`. Change any of them and `test_report_site.py`
   should fail.
 

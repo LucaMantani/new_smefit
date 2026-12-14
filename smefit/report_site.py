@@ -19,8 +19,10 @@ live outside new_smefit, since a private site must not deploy from a public
 repository.
 
 Tarballs come from anyone with write access, so extraction accepts only plain
-files and directories under ``<name>/``: links, absolute paths and ``..``
-reject the whole report.
+files and directories under a single top-level folder: links, absolute paths,
+``..`` and files outside that folder reject the whole report. The folder's name
+may differ from the report's, since ``smefit_mv`` renames the archive but not
+its contents.
 
 This module is not a reportengine node and imports nothing beyond
 ``server_utils``, so it runs from a ``--no-deps`` install of smefit.
@@ -152,23 +154,32 @@ def _safe_member_path(member: tarfile.TarInfo) -> pathlib.PurePosixPath:
     return path
 
 
-def extract_report(archive: pathlib.Path, name: str, dest: pathlib.Path) -> None:
-    """Extract the browser-relevant files of report *name* into *dest*.
+def extract_report(archive: pathlib.Path, dest: pathlib.Path) -> None:
+    """Extract the browser-relevant files of a report archive into *dest*.
 
-    The tarball's top folder is stripped, so ``<name>/a/b.png`` lands at
-    ``dest/a/b.png``. The whole archive is validated before anything is written.
+    Everything must sit under a single top-level folder, which is stripped, so
+    ``<root>/a/b.png`` lands at ``dest/a/b.png``. The folder's name is not
+    checked: it is the name the report was uploaded under, which a server-side
+    rename (``smefit_mv``) leaves unchanged, while *dest* is named after the
+    report's current name. The whole archive is validated before anything is
+    written.
     """
     try:
         with tarfile.open(archive, "r:gz") as tar:
             members = tar.getmembers()
             paths = [_safe_member_path(m) for m in members]
+            roots = {path.parts[0] for path in paths if path.parts}
+            if len(roots) != 1:
+                raise ReportError(
+                    f"expected one top-level folder, found {sorted(roots)}"
+                )
             files: list[tuple[tarfile.TarInfo, pathlib.PurePosixPath]] = []
             for member, path in zip(members, paths):
                 if not member.isfile():
                     continue
-                if len(path.parts) < 2 or path.parts[0] != name:
+                if len(path.parts) < 2:
                     raise ReportError(
-                        f"tar member {member.name!r} is not under '{name}/'"
+                        f"tar member {member.name!r} is not inside a folder"
                     )
                 rel = pathlib.PurePosixPath(*path.parts[1:])
                 if rel.suffix.lower() in KEPT_SUFFIXES:
@@ -222,7 +233,7 @@ def _publish_report(client: Any, name: str, out: pathlib.Path) -> None:
         # a server outage cannot deploy a site of "unavailable" reports.
         client.download_sync(remote_path=remote, local_path=str(archive))
         try:
-            extract_report(archive, name, dest)
+            extract_report(archive, dest)
             ensure_top_index(dest)
         except ReportError:
             shutil.rmtree(dest, ignore_errors=True)

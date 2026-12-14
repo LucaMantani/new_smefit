@@ -175,7 +175,14 @@ def test_report_without_index_is_unavailable(
             ),
             id="symlink",
         ),
-        pytest.param(make_tarball({"other/index.html": b"x"}), id="wrong-top-folder"),
+        pytest.param(
+            make_tarball({"rep/index.html": b"x", "other/index.html": b"x"}),
+            id="two-top-folders",
+        ),
+        pytest.param(
+            make_tarball({"rep/index.html": b"x", "loose.html": b"x"}),
+            id="file-outside-folder",
+        ),
     ],
 )
 def test_malicious_archive_is_rejected(
@@ -185,6 +192,19 @@ def test_malicious_archive_is_rejected(
     assert not build(tmp_path)["rep"].available
     assert not (tmp_path / "site" / "rep").exists()
     assert not (tmp_path / "evil.html").exists()
+
+
+def test_renamed_report_is_published_under_its_new_name(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    """smefit_mv renames the archive, not the folder inside it."""
+    serve(fake_server, {"new_name": META_OLD}, {"new_name": report_tarball("old_name")})
+    assert build(tmp_path)["new_name"].available
+    site = tmp_path / "site"
+    assert (site / "new_name" / "index.html").exists()
+    assert (site / "new_name" / "fig.png").exists()
+    assert not (site / "old_name").exists()
+    assert 'href="new_name/"' in (site / "index.html").read_text()
 
 
 @pytest.mark.parametrize("name", ["../up", ".hidden", "a/b", ""])

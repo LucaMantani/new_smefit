@@ -25,9 +25,9 @@ spider_baseline: analytical_fit
 bounds_levels: 95
 interval_types: eti
 
-# spokes are grouped by the built-in operator classes of
-# smefit/coefficient_classes.py. List coefficients under a class to move them
-# there; a new class name creates a new class. Here the Yukawa operators get
+# coefficients are grouped by the built-in operator classes of
+# smefit/coefficient_classes.py. List coefficients under an existing class to move them
+# there, or name a new class. For example, here the Yukawa operators get
 # a class of their own
 coefficient_classes:
   Yukawa: [Ocp, Obp, Otp, Omup, Otap]

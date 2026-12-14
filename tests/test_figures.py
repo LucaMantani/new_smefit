@@ -1877,7 +1877,9 @@ def test_plot_spider_orders_the_spokes_by_class_and_draws_one_arc_each() -> None
         plot_spider,
         _spider_fits(),
         latex_label=_plain,
-        coefficient_class=make_coefficient_class({"Second": ["OpZZ"], "Other": ["OpX"]}),
+        coefficient_class=make_coefficient_class(
+            {"Second": ["OpZZ"], "Other": ["OpX"]}
+        ),
         bounds_levels=95,
     )
 

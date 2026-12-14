@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import pathlib
+import subprocess
+import sys
 import tarfile
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +13,7 @@ import pytest
 from webdav3.exceptions import ResponseErrorCode
 
 from smefit import report_site, server_utils
+from smefit.scripts import smefit_report_website
 from smefit.server_utils import ServerError
 
 if TYPE_CHECKING:
@@ -277,3 +280,60 @@ def test_missing_registry_builds_an_empty_site(
     assert build(tmp_path) == {}
     index = (tmp_path / "site" / "index.html").read_text()
     assert "0 report(s)" in index
+
+
+# ---------------------------------------------------------------------------
+# smefit_report_website CLI
+# ---------------------------------------------------------------------------
+
+
+def test_cli_builds_the_site(fake_server: FakeWebDAV, tmp_path: pathlib.Path) -> None:
+    serve(fake_server, {"rep": META_OLD}, {"rep": report_tarball("rep")})
+    smefit_report_website.main(["--out", str(tmp_path / "site"), "--server", "public"])
+    assert (tmp_path / "site" / "rep" / "index.html").exists()
+    assert (tmp_path / "site" / "index.html").exists()
+
+
+def test_cli_fingerprint_prints_only_the_hash(
+    fake_server: FakeWebDAV, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reports = {"rep": META_OLD}
+    serve(fake_server, reports, {})
+    smefit_report_website.main(["--fingerprint", "--server", "public"])
+    assert capsys.readouterr().out == report_site.fingerprint(reports) + "\n"
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["--fingerprint", "--out", "site"]], ids=["neither", "both"]
+)
+def test_cli_needs_exactly_one_action(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        smefit_report_website.main(argv)
+    assert exc.value.code == 2
+
+
+def test_cli_server_error_exits_1(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    serve(fake_server, {}, {})
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "stale.html").write_text("x")
+    with pytest.raises(SystemExit) as exc:
+        smefit_report_website.main(
+            ["--out", str(tmp_path / "site"), "--server", "public"]
+        )
+    assert exc.value.code == 1
+
+
+def test_runs_without_reportengine_or_jax() -> None:
+    """Deploy jobs install smefit with --no-deps: only yaml and webdav3 are there."""
+    code = (
+        "import sys\n"
+        "sys.modules['reportengine'] = None\n"
+        "sys.modules['jax'] = None\n"
+        "import smefit.report_site, smefit.scripts.smefit_report_website\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr

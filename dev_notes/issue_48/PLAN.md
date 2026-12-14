@@ -18,7 +18,11 @@ is merged.**
   a minimum (see "Open points").
 - **Out of scope (decided 2026-12-14):** a posterior-averaged Fisher matrix,
   which would let the quadratic terms count beyond the local slope, goes to a
-  separate issue and a separate PR (see "Out of scope").
+  separate issue and a separate PR: issue #208 (see "Out of scope").
+- **On hold (2026-12-14):** which definition to use is being discussed with
+  the collaborators: keep the current ½·Hessian, or switch to JᵀC⁻¹J as
+  planned here (see "Current vs proposed"). Nothing is implemented until that
+  is settled.
 - No smefit code changed yet.
 
 ## The issue
@@ -340,7 +344,8 @@ the warning.
 
 ## Out of scope: posterior-averaged Fisher (separate issue and PR)
 
-Decided 2026-12-14: not on this branch. To let the quadratic terms count
+Decided 2026-12-14: not on this branch. Opened as issue #208
+(https://github.com/LucaMantani/new_smefit/issues/208). To let the quadratic terms count
 beyond the local slope, average the Fisher matrix over the posterior samples
 of a quadratic fit:
 
@@ -361,6 +366,12 @@ of a quadratic fit:
 
 ## Open points
 
+0. **Which definition to use** (on hold, 2026-12-14): to be decided with the
+   collaborators. Keeping ½·Hessian means issue #48 is closed by documenting
+   and warning about negative entries rather than removing them; switching to
+   JᵀC⁻¹J is the plan above. Note that JᵀC⁻¹J equals the linear fit's Fisher
+   only at the SM point: at the template's best fit the quadratic terms change
+   its total diagonal by up to 6 % (y).
 1. **Check that the evaluation point is a minimum** (proposed 2026-12-14, not
    decided). Since the total switches to JᵀC⁻¹J, keep computing the smallest
    eigenvalue of the total ½·Hessian at the evaluation point and warn when it

@@ -1,7 +1,7 @@
 """Tests for the ``smefit_ls`` CLI.
 
-The Comment column is shown only on request, and a bare ``--project`` lets the
-user choose the project from a list.
+The Comment column is shown only on request, a bare ``--project`` lets the
+user choose the project from a list, and ``--grep`` filters by name.
 """
 
 from __future__ import annotations
@@ -63,7 +63,8 @@ class FakeDownloader:
         return dict(BIN_REGISTRY)
 
     def list_resources(self, resource_type: str) -> list[str]:
-        return {"fit": ["fit_a", "fit_b"], "misc": ["file.pkl"]}[resource_type]
+        # fit_x is on the server but missing from the registry.
+        return {"fit": ["fit_a", "fit_b", "fit_x"], "misc": ["file.pkl"]}[resource_type]
 
 
 @pytest.fixture
@@ -273,3 +274,90 @@ def test_local_option(
     out = run(smefit_ls, monkeypatch, capsys, "fit", flag)
     assert "Local fits (2)" in out
     assert FakeDownloader.servers == []
+
+
+# ---------------------------------------------------------------------------
+# -g/--grep: filter by name
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["-g", "--grep"])
+def test_grep_filters_fits_case_insensitively(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", flag, "_A")
+    assert "Fits (1) [~_A]" in out
+    assert "fit_a" in out
+    assert "fit_b" not in out
+    assert "fit_x" not in out
+
+
+def test_grep_filters_unregistered_fits(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "-g", "x")
+    assert "Fits (0) [~x]" in out
+    assert "fit_x" in out
+    assert "(not in registry)" in out
+
+
+def test_grep_filters_the_registry(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "registry", "-g", "rep")
+    assert "Fits (0) [~rep]" in out
+    assert "Reports (1) [~rep]" in out
+    assert "rep_a" in out
+
+
+def test_grep_combines_with_project(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "-p", "alpha", "-g", "b")
+    assert "Fits (0) [alpha] [~b]" in out
+
+
+@pytest.mark.parametrize(("pattern", "count"), [("FILE", 1), ("nope", 0)])
+def test_grep_filters_misc(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pattern: str,
+    count: int,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "misc", "-g", pattern)
+    assert f"misc/ ({count} entries) [~{pattern}]" in out
+
+
+@pytest.mark.parametrize(("pattern", "count"), [("OLD", 1), ("fit", 0)])
+def test_grep_filters_bin_by_resource_name(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pattern: str,
+    count: int,
+) -> None:
+    """The bin key is ``<type>/<name>``; only the name is matched."""
+    out = run(smefit_ls, monkeypatch, capsys, "bin", "-g", pattern)
+    assert f"Bin ({count} entries) [~{pattern}]" in out
+
+
+def test_grep_filters_local_listings(
+    smefit_ls: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    local_registry: None,
+) -> None:
+    out = run(smefit_ls, monkeypatch, capsys, "fit", "-l", "-g", "b")
+    assert "Local fits (1) [~b]" in out
+    assert "fit_b" in out
+    assert "fit_a" not in out

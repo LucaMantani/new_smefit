@@ -1,7 +1,7 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-t TYPE] [-c] [-l]
+    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-g PATTERN] [-t TYPE] [-c] [-l]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -14,6 +14,9 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
 Use -p/--project NAME to restrict the output to resources belonging to that project.
 Use -p alone, or a name that does not match any known project, to choose
 one from an interactive list instead.
+
+Use -g/--grep PATTERN to show only resources whose name contains PATTERN
+(case-insensitive).
 
 Comments are hidden by default; use -c/--comments to show them.
 
@@ -231,6 +234,19 @@ def _bin_rows(bin_reg: dict, show_comments: bool = False):
     return headers, plain, colored
 
 
+def _matches(name: str, pattern: str | None) -> bool:
+    """True if *pattern* is None or occurs in *name*, ignoring case (-g/--grep)."""
+    return pattern is None or pattern.lower() in name.lower()
+
+
+def _filter_suffix(project: str | None, pattern: str | None) -> str:
+    """Table-title suffix naming the active project and name filters."""
+    suffix = f" [{project}]" if project else ""
+    if pattern is not None:
+        suffix += f" [~{pattern}]"
+    return suffix
+
+
 # ---------------------------------------------------------------------------
 # Interactive project picker
 # ---------------------------------------------------------------------------
@@ -317,16 +333,22 @@ def _main_local(args) -> None:
             sys.exit(0)
 
     def _filter_fits(fits):
-        if project_filter is None:
-            return fits
-        return {k: v for k, v in fits.items() if v.get("project") == project_filter}
+        return {
+            k: v
+            for k, v in fits.items()
+            if _matches(k, args.grep)
+            and (project_filter is None or v.get("project") == project_filter)
+        }
 
     def _filter_reports(reports):
-        if project_filter is None:
-            return reports
-        return {k: v for k, v in reports.items() if v.get("project") == project_filter}
+        return {
+            k: v
+            for k, v in reports.items()
+            if _matches(k, args.grep)
+            and (project_filter is None or v.get("project") == project_filter)
+        }
 
-    title_suffix = f" [{project_filter}]" if project_filter else ""
+    title_suffix = _filter_suffix(project_filter, args.grep)
     print(f"\n  {_dim(str(local_results_dir / 'registry.json'))}")
 
     if resource_type in ("registry", "fit", "report", "rge"):
@@ -413,6 +435,13 @@ def main():
         ),
     )
     parser.add_argument(
+        "-g",
+        "--grep",
+        default=None,
+        metavar="PATTERN",
+        help="Show only resources whose name contains PATTERN (case-insensitive).",
+    )
+    parser.add_argument(
         "-c",
         "--comments",
         action="store_true",
@@ -455,18 +484,22 @@ def main():
                 sys.exit(0)
 
         def _filter_fits(fits):
-            if project_filter is None:
-                return fits
-            return {k: v for k, v in fits.items() if v.get("project") == project_filter}
-
-        def _filter_reports(reports):
-            if project_filter is None:
-                return reports
             return {
-                k: v for k, v in reports.items() if v.get("project") == project_filter
+                k: v
+                for k, v in fits.items()
+                if _matches(k, args.grep)
+                and (project_filter is None or v.get("project") == project_filter)
             }
 
-        title_suffix = f" [{project_filter}]" if project_filter else ""
+        def _filter_reports(reports):
+            return {
+                k: v
+                for k, v in reports.items()
+                if _matches(k, args.grep)
+                and (project_filter is None or v.get("project") == project_filter)
+            }
+
+        title_suffix = _filter_suffix(project_filter, args.grep)
 
         if args.resource_type == "registry":
             registry = downloader.get_registry()
@@ -507,7 +540,7 @@ def main():
             _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
             if not project_filter:
                 for r in resources:
-                    if r not in registry["fits"]:
+                    if r not in registry["fits"] and _matches(r, args.grep):
                         print(f"  {_bold(r)}  {_dim('(not in registry)')}")
             print()
 
@@ -521,10 +554,12 @@ def main():
             print()
 
         elif args.resource_type == "misc":
-            entries = downloader.list_resources("misc")
+            entries = [
+                e for e in downloader.list_resources("misc") if _matches(e, args.grep)
+            ]
             misc_reg = downloader.get_misc_registry()
             _table(
-                f"misc/ ({len(entries)} entries)",
+                f"misc/ ({len(entries)} entries){_filter_suffix(None, args.grep)}",
                 *_misc_rows(entries, misc_reg, args.comments),
             )
             print()
@@ -537,7 +572,13 @@ def main():
                     for k, v in bin_reg.items()
                     if v.get("resource_type") == args.bin_type
                 }
+            bin_reg = {
+                k: v
+                for k, v in bin_reg.items()
+                if _matches(v.get("resource_name", k), args.grep)
+            }
             type_suffix = f" [{args.bin_type}]" if args.bin_type else ""
+            type_suffix += _filter_suffix(None, args.grep)
             _table(
                 f"Bin ({len(bin_reg)} entries){type_suffix}",
                 *_bin_rows(bin_reg, args.comments),

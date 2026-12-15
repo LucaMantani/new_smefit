@@ -391,14 +391,28 @@ def plot_coefficient_pulls(
         figsize=(8, max(3, 0.5 * len(pulls) + 1.5)), layout="constrained"
     )
     rows = np.arange(len(pulls))
-    bars = ax.barh(rows, list(pulls.values()), height=0.6)
+    bar_height = 0.6
+    bars = ax.barh(rows, list(pulls.values()), height=bar_height)
     ax.set_yticks(rows, [latex_label(name) for name in pulls])
-    ax.invert_yaxis()
-    ax.bar_label(bars, fmt="%.2f", padding=4, fontsize=12)
+    # One unit per row, and at least twice the bar height, so that a single
+    # bar fills at most half of the plot. Top to bottom in the requested order.
+    half_span = max(len(pulls), 2 * bar_height) / 2
+    centre = (len(pulls) - 1) / 2
+    ax.set_ylim(centre + half_span, centre - half_span)
+    # The white box keeps the 1 and 2 sigma lines from crossing the values.
+    ax.bar_label(
+        bars,
+        fmt="%.2f",
+        padding=4,
+        fontsize=12,
+        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
+    )
     ax.set_xlim(0, 1.15 * max(1.0, max(pulls.values())))
     ax.set_axisbelow(True)
     ax.grid(axis="x", alpha=0.3)
-    ax.set_xlabel(r"Pull from $c_i=0$ ($\sigma$)")
+    for level in (1, 2):
+        ax.axvline(level, color="0.3", linestyle="--", linewidth=1.5, zorder=0.6)
+    ax.set_xlabel(r"Pull ($\sigma$)")
     ax.set_title(fit.plot_label)
     return fig
 

@@ -32,6 +32,7 @@ def main():
         help="Directory path to create inside misc/ (e.g. 'results/2026').",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

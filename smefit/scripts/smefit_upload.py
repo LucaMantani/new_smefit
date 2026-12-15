@@ -7,7 +7,7 @@ RESOURCE_TYPE must be one of: fit, report, misc.
 RESOURCE_NAME is the name of the resource on the server.
 LOCAL_PATH is the local path to the resource (defaults to ./<RESOURCE_NAME>).
 
-Use --local to move the resource into smefit_results/ instead of uploading to
+Use -l/--local to move the resource into smefit_results/ instead of uploading to
 the server. The local registry.json is updated with the same metadata fields.
 """
 
@@ -161,6 +161,7 @@ def main():
         help="Local path to the resource. Defaults to ./<resource_name>.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -176,17 +177,19 @@ def main():
         help="Overwrite if the resource already exists on the server.",
     )
     parser.add_argument(
-        "-m",
-        "--message",
+        "-c",
+        "--comment",
         default=None,
         help="Comment stored in the registry (prompted interactively if omitted).",
     )
     parser.add_argument(
+        "-p",
         "--project",
         default=None,
         help="Project name to tag this resource with (skips the interactive prompt).",
     )
     parser.add_argument(
+        "-l",
         "--local",
         action="store_true",
         help=(
@@ -196,7 +199,7 @@ def main():
     )
     args = parser.parse_args()
 
-    message = args.message
+    message = args.comment
     if message is None:
         try:
             message = input("Comment (press Enter to skip): ").strip() or None

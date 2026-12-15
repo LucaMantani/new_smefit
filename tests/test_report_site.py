@@ -139,6 +139,20 @@ def test_kept_and_stripped_files(
     assert kept == {"index.html", "report.css", "fig.png", "fig.pdf", "table.csv"}
 
 
+def test_archive_with_directory_entries(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    """smefit_upload packs a folder, so its archives also list the directories."""
+    source = tmp_path / "rep"
+    (source / "figures").mkdir(parents=True)
+    (source / "index.html").write_text("<html></html>")
+    (source / "figures" / "fig.png").write_bytes(b"PNG")
+    serve(fake_server, {"rep": META_OLD}, {})
+    fake_server.put_archive(server_utils._remote_path("report", "rep"), source)
+    assert build(tmp_path)["rep"].available
+    assert (tmp_path / "site" / "rep" / "figures" / "fig.png").read_bytes() == b"PNG"
+
+
 def test_nested_index_gets_redirect(
     fake_server: FakeWebDAV, tmp_path: pathlib.Path
 ) -> None:
@@ -183,6 +197,7 @@ def test_report_without_index_is_unavailable(
             make_tarball({"rep/index.html": b"x", "loose.html": b"x"}),
             id="file-outside-folder",
         ),
+        pytest.param(make_tarball({"index.html": b"x"}), id="no-top-folder"),
     ],
 )
 def test_malicious_archive_is_rejected(
@@ -300,6 +315,15 @@ def test_missing_registry_builds_an_empty_site(
     assert build(tmp_path) == {}
     index = (tmp_path / "site" / "index.html").read_text()
     assert "0 report(s)" in index
+
+
+def test_malformed_reports_section_fails_the_build(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    fake_server.put_json(server_utils.REGISTRY_PATH, {"fits": {}, "reports": ["rep"]})
+    with pytest.raises(ServerError, match="not a mapping"):
+        build(tmp_path)
+    assert not (tmp_path / "site").exists()
 
 
 # ---------------------------------------------------------------------------

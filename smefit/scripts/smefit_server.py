@@ -61,14 +61,14 @@ _COMMANDS = [
     (
         "smefit_ls",
         "List server resources — fit, report, rge, registry, misc, bin.\n"
-        "Use --project NAME to filter by project.",
+        "Use -p NAME to filter by project.",
     ),
     ("smefit_upload", "Upload a fit, report, or misc file to the server."),
     ("smefit_get", "Download a fit, report, rge matrix, or misc file."),
     (
         "smefit_mv",
         "Rename a resource and/or update its comment on the server.\n"
-        "NEW_NAME is optional when --comment / -c is given.",
+        "NEW_NAME is optional when -c/--comment is given.",
     ),
     (
         "smefit_rm",
@@ -121,6 +121,7 @@ def main():
     # storage
     p_storage = sub.add_parser("storage", help="Show free/used space on the server.")
     p_storage.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -130,6 +131,7 @@ def main():
     # sync
     p_sync = sub.add_parser("sync", help="Rebuild the registry from scratch.")
     p_sync.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

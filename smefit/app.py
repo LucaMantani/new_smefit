@@ -6,10 +6,12 @@ Module contains the main class for the smefit app.
 
 import argparse
 import pathlib
+import sys
 from collections.abc import Sequence
 from typing import Any
 
-from reportengine.app import App
+from reportengine.app import App, format_rich_error
+from reportengine.configparser import Config, ConfigError
 
 from smefit.config import smefitConfig
 from smefit.environment import smefitEnvironment
@@ -72,6 +74,23 @@ class smefitApp(App):
         if args["output"] is None:
             args["output"] = pathlib.Path(args["config_yml"]).stem
         return args
+
+    def get_config(self) -> Config:
+        """Load the runcard and reject a bad ``actions_`` early.
+
+        ``App.run`` copies the runcard into the output folder before parsing
+        ``actions_``, so a rejected runcard would overwrite the one of an
+        existing fit there. Parsing it here fails before the output is touched.
+        """
+        config = super().get_config()
+        try:
+            config.parse_actions_(config["actions_"])
+        except ConfigError as e:
+            format_rich_error(e)
+            sys.exit(1)
+        except KeyError:
+            pass  # App.run reports a missing actions_ itself
+        return config
 
 
 def main() -> None:

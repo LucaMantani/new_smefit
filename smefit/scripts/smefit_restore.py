@@ -41,6 +41,7 @@ def main():
         help="Skip confirmation prompt.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

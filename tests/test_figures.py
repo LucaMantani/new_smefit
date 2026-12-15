@@ -1925,6 +1925,8 @@ def test_plot_spider_keeps_the_coefficients_every_fit_bounds() -> None:
     [
         ({"fits": "one"}, "at least two"),
         ({"spider_baseline": "missing"}, "not among the fits"),
+        ({"spider_rmin": 2.0, "spider_rmax": 1.0}, "0 < spider_rmin < spider_rmax"),
+        ({"spider_rmin": 0.0}, "0 < spider_rmin < spider_rmax"),
     ],
 )
 def test_plot_spider_rejects_bad_input(kwargs, match) -> None:
@@ -1939,6 +1941,62 @@ def test_plot_spider_rejects_bad_input(kwargs, match) -> None:
             coefficient_class=_NO_CLASSES,
             **kwargs,
         )
+
+
+def test_plot_spider_rejects_fits_with_no_common_coefficient() -> None:
+    grid = list(np.linspace(0.0, 1.0, 101))
+    fits = [
+        _bounds_fit(samples={"OpA": grid}, fit_name="only_a"),
+        _bounds_fit(samples={"OpZZ": grid}, fit_name="only_zz"),
+    ]
+    with pytest.raises(ValueError, match="only_a, only_zz bound no coefficient"):
+        _one_figure(
+            plot_spider, fits, latex_label=_plain, coefficient_class=_NO_CLASSES
+        )
+
+
+def test_plot_spider_skips_a_coefficient_without_a_width_ratio(caplog) -> None:
+    """A posterior of zero width has no ratio: its spoke is left out, and said
+    to be, rather than breaking the polygon."""
+    grid = list(np.linspace(0.0, 1.0, 1001))
+    flat = _bounds_fit(
+        samples={"OpA": grid, "OpZZ": [0.5] * len(grid)}, fit_name="flat"
+    )
+    with caplog.at_level("INFO", logger=figures_mod.__name__):
+        fig = _one_figure(
+            plot_spider,
+            [_bounds_fit(fit_name="base"), flat],
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            bounds_levels=95,
+        )
+
+    assert _spoke_labels(fig.axes[0]) == ["OpA"]
+    assert "no width ratio for OpZZ at 95% (eti), skipping" in caplog.text
+
+
+def test_plot_spider_rejects_fits_without_any_width_ratio() -> None:
+    flat = _bounds_fit(samples={"OpA": [0.5] * 100}, fit_name="flat")
+    with pytest.raises(ValueError, match="no coefficient of base, flat has a width"):
+        _one_figure(
+            plot_spider,
+            [_bounds_fit(fit_name="base"), flat],
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            bounds_levels=95,
+        )
+
+
+def test_plot_spider_draws_the_title() -> None:
+    fig = _one_figure(
+        plot_spider,
+        _spider_fits(),
+        latex_label=_plain,
+        coefficient_class=_NO_CLASSES,
+        bounds_levels=95,
+        spider_title="My title",
+    )
+    assert fig.axes[0].get_title() == "My title"
 
 
 def test_plot_spider_graph_resolves(tmp_path):

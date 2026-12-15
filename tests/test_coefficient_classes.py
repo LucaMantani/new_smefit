@@ -6,6 +6,7 @@ from collections import Counter
 import pytest
 
 from smefit.coefficient_classes import (
+    CoefficientClass,
     default_coefficient_classes,
     make_coefficient_class,
 )
@@ -82,6 +83,11 @@ def test_no_exceptions_is_the_built_in_classes():
     assert make_coefficient_class({}).group(["OpD", "OQQ1"]) == (
         make_coefficient_class().group(["OpD", "OQQ1"])
     )
+
+
+def test_a_coefficient_listed_in_two_classes_is_refused():
+    with pytest.raises(ValueError, match="'OtG' is in two classes, 'Top' and 'Glue'"):
+        CoefficientClass({"Top": ["OtG"], "Glue": ["OtG"]})
 
 
 def test_a_coefficient_moved_into_two_classes_is_refused():

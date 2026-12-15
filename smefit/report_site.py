@@ -112,7 +112,9 @@ def fingerprint(reports: Mapping[str, Any]) -> str:
 
 
 def _registry_reports(client: Any) -> dict[str, Any]:
-    reports = _read_registry(client)["reports"]
+    # _write_registry moves the old file away before uploading the new one, so the
+    # registry can be briefly absent: fail rather than publish an empty site.
+    reports = _read_registry(client, required=True)["reports"]
     if not isinstance(reports, dict):
         raise ServerError("The registry's 'reports' section is not a mapping.")
     return reports

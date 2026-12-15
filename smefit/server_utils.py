@@ -245,12 +245,16 @@ def _empty_registry() -> dict:
     return {"fits": {}, "reports": {}, "projects": []}
 
 
-def _read_registry(client: Any) -> dict:
+def _read_registry(client: Any, required: bool = False) -> dict:
     """Download and parse the registry; return an empty registry if absent.
+
+    With *required*, an absent registry raises ServerError instead.
 
     Migrates the old flat format {name: meta} to {"fits": {name: meta}, "reports": {}}.
     """
     if not client.check(REGISTRY_PATH):
+        if required:
+            raise ServerError(f"{REGISTRY_PATH} not found on the server.")
         return _empty_registry()
     with tempfile.TemporaryDirectory(prefix="smefit_registry_") as tmpdir:
         tmp = pathlib.Path(tmpdir) / "registry.json"

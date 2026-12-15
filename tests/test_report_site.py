@@ -308,13 +308,23 @@ def test_refuses_non_empty_output(
         build(tmp_path)
 
 
-def test_missing_registry_builds_an_empty_site(
+def test_missing_registry_fails_the_build(
     fake_server: FakeWebDAV, tmp_path: pathlib.Path
 ) -> None:
-    """As everywhere in smefit, a server without a registry has no reports."""
+    """The registry is briefly absent while it is rewritten: not an empty site."""
+    with pytest.raises(ServerError, match="registry.json not found"):
+        build(tmp_path)
+    assert not (tmp_path / "site").exists()
+    with pytest.raises(ServerError, match="registry.json not found"):
+        report_site.registry_fingerprint("public")
+
+
+def test_empty_registry_builds_an_empty_site(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    serve(fake_server, {}, {})
     assert build(tmp_path) == {}
-    index = (tmp_path / "site" / "index.html").read_text()
-    assert "0 report(s)" in index
+    assert "0 report(s)" in (tmp_path / "site" / "index.html").read_text()
 
 
 def test_malformed_reports_section_fails_the_build(

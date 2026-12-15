@@ -1,8 +1,8 @@
 """
 Build a static website mirroring the HTML reports stored on the SMEFiT server.
 
-    smefit_report_website --out SITE_DIR [--server public|private]
-    smefit_report_website --fingerprint [--server public|private]
+    smefit_report_website --out SITE_DIR [-s public|private]
+    smefit_report_website --fingerprint [-s public|private]
 
 --out builds the site into SITE_DIR, which must be empty or absent: one folder
 per report (html, css, js, images, csv and pdf only) plus an index page listing
@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Print the fingerprint of the server's report registry and exit.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

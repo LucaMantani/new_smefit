@@ -395,6 +395,8 @@ def plot_coefficient_pulls(
     keeps its row, with no bar, labelled n/a.
 
     ``params_to_plot`` selects and orders the rows from top to bottom.
+    For a fit with posterior samples, :func:`plot_marginal_pulls` reads the
+    pulls off the posterior instead.
     """
     for pull_type in pull_settings(pull_types):
         figure = _pull_figure(
@@ -404,6 +406,39 @@ def plot_coefficient_pulls(
             rf"Pull ($\sigma$, {_PULL_TYPES[pull_type].label})",
         )
         yield figure, pull_type
+
+
+@figuregen
+def plot_marginal_pulls(
+    fit: FitNode,
+    latex_label: Callable,
+    params_to_plot: Sequence | str | None = None,
+    interval_types: str | Sequence | None = None,
+) -> Iterator[tuple[Figure, str]]:
+    """Plot how far zero lies in the marginal posterior of each coefficient.
+
+    Each bar is the pull of :meth:`Fit.marginal_pulls`: the Gaussian standard
+    deviations at whose level the edge of the coefficient's credible region
+    reaches zero, every other coefficient integrated out. Any fit with
+    posterior samples will do, a global fit included, and nothing is rebuilt.
+    A pull beyond what the samples resolve is a lower bound, labelled ``>``.
+    A coefficient with no pull of a type, as one whose prior stops at zero has
+    no ETI pull, keeps its row, with no bar and labelled n/a.
+
+    ``params_to_plot`` selects and orders the rows from top to bottom.
+    ``interval_types`` is the key of the bounds plot and tables, so the pulls
+    agree with the regions they draw: one figure per type, each yielded with
+    the type as its suffix, ``eti`` by default.
+    """
+    _, interval_types = bounds_settings(None, interval_types)
+    for interval_type in interval_types:
+        figure = _pull_figure(
+            fit.marginal_pulls(interval_type, params_to_plot),
+            latex_label,
+            fit.plot_label,
+            rf"Pull ($\sigma$, {interval_type.upper()})",
+        )
+        yield figure, interval_type
 
 
 def _pull_label(pull: tuple[float, bool] | None) -> str:

@@ -99,6 +99,8 @@ reportengine (see runcard-keys.md for what each resource needs).
   - Plot the Fisher diagonals matrix as a heatmap.
 - `plot_global_information_heatmap(global_information_table: pandas.DataFrame, cmap: str = 'Blues', value_fmt: str = '{:.1f}', colorbar: bool = False) -> matplotlib.figure.Figure`
   - Plot the global information matrix as a heatmap.
+- `plot_marginal_pulls(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, interval_types: str | collections.abc.Sequence | None = None) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`
+  - Plot how far zero lies in the marginal posterior of each coefficient.
 - `plot_mass_reach(fit: smefit.fit_result.Fit | reportengine.configparser.ExplicitNode, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, interval_types: str | collections.abc.Sequence | None = None, y_log: bool = True, y_min: int | float | None = None, y_max: int | float | None = None) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`
   - Plot the mass reach :math:`\Lambda/\sqrt{|c_i|}` of one fit, one bar per coefficient.
 - `plot_mass_reach_comparison(fits: collections.abc.Sequence, latex_label: collections.abc.Callable, params_to_plot: collections.abc.Sequence | str | None = None, bounds_levels: int | float | collections.abc.Sequence | None = None, interval_types: str | collections.abc.Sequence | None = None, y_log: bool = True, y_min: int | float | None = None, y_max: int | float | None = None) -> collections.abc.Iterator[tuple[matplotlib.figure.Figure, str]]`

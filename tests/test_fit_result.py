@@ -1194,6 +1194,78 @@ def test_likelihood_ratio_pulls_refuse_a_non_finite_best_fit(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Fit.marginal_pulls
+# ---------------------------------------------------------------------------
+
+
+def _gaussian_draws(mean, width, size=20000):
+    """Draws at the Gaussian quantiles: a posterior with no sampling noise."""
+    from scipy.stats import norm
+
+    return jnp.array(mean + width * norm.ppf((np.arange(size) + 0.5) / size))
+
+
+def test_marginal_pulls_read_each_posterior_in_the_requested_order():
+    fit = _joint_fit(
+        "global",
+        {"OtG": _gaussian_draws(1.0, 0.5), "OpQM": _gaussian_draws(0.0, 1.0)},
+    )
+
+    pulls = fit.marginal_pulls("eti", ["OpQM", "OtG"])
+
+    assert list(pulls) == ["OpQM", "OtG"]
+    assert pulls["OpQM"] == (0.0, False)
+    assert pulls["OtG"][0] == pytest.approx(2.0, abs=0.01)
+    assert not pulls["OtG"][1]
+
+
+def test_marginal_pulls_read_a_set_of_individual_fits():
+    fit = _individual_fit("individual", {"OtG": _gaussian_draws(-0.6, 0.4)})
+
+    [(pull, lower_bound)] = fit.marginal_pulls("eti").values()
+
+    assert pull == pytest.approx(1.5, abs=0.01)
+    assert not lower_bound
+
+
+def test_marginal_pulls_need_posterior_samples():
+    fit = Fit(fit_results=_make_result(free=["OtG"]), fit_name="no_samples")
+
+    with pytest.raises(ValueError, match="no_samples.*no posterior samples"):
+        fit.marginal_pulls()
+
+
+def test_marginal_pulls_pass_a_prior_edge_at_zero_as_a_bound(monkeypatch):
+    seen = {}
+
+    def recording(values, interval_type, bounds):
+        seen[float(values[0])] = bounds
+        return 0.0, False
+
+    monkeypatch.setattr("smefit.fit_result.credible_pull", recording)
+    _prior_fit({"OtG": _POSITIVE, "OpQM": _GAUSSIAN}).marginal_pulls("hdi")
+
+    assert seen == {1.0: (0.0, None), 2.0: None}
+
+
+def test_marginal_pulls_of_a_posterior_piled_up_at_a_prior_edge_at_zero(caplog):
+    """A sign-definite coefficient whose posterior is largest at zero: zero is
+    in every HDI, so no pull. It is also the lowest value of the posterior,
+    outside every ETI, so it has no ETI pull, and the others keep theirs."""
+    fit = _prior_fit({"OtG": _POSITIVE, "OpQM": _GAUSSIAN})
+    fit.fit_results.samples = {
+        "OtG": jnp.abs(_gaussian_draws(0.0, 1.0)),
+        "OpQM": _gaussian_draws(0.0, 1.0),
+    }
+
+    assert fit.marginal_pulls("hdi", "OtG") == {"OtG": (0.0, False)}
+    eti = fit.marginal_pulls("eti")
+    assert eti["OtG"] is None
+    assert eti["OpQM"] == (0.0, False)
+    assert "No eti pull in fit 'fit' for OtG" in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Fit.confidence_bounds
 # ---------------------------------------------------------------------------
 

@@ -6,6 +6,8 @@ and ``hdi`` (highest-density). The registry owns the calling convention: the
 samples, a level in percent, and the hard ``(low, high)`` bounds of the
 coefficient's support, or None. Each returns the ``(low, high)`` pieces of the
 region, as a list so that a multimodal posterior can be given several.
+:func:`credible_pull` reads a pull off the same regions: the Gaussian
+standard deviations at whose level the edge of the region reaches zero.
 
 The HDI relies in two different backends: getdist and arviz. getdist estimates the density: its
 boundary-corrected KDE pins a hard bound (a sign-definite coefficient's 0)
@@ -34,12 +36,17 @@ threshold at the cut between them are one piece: the cut went through a mode,
 not a dip.
 """
 
+import logging
+import math
+import os
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import arviz as az
+import getdist
 import numpy as np
 from getdist import MCSamples
 from getdist import chains as getdist_chains
+from scipy.special import erfinv
 
 # Silences getdist's per-call "Removed no burn in" print.
 getdist_chains.print_load_details = False
@@ -217,6 +224,165 @@ _INTERVAL_TYPES: Dict[
     "eti": equal_tailed_interval,
     "hdi": highest_density_interval,
 }
+
+
+# The pull is searched between the credible regions of these levels. Below
+# _MIN_PULL_LEVEL percent getdist cannot resolve an HDI; the top level leaves
+# _MIN_DRAWS_OUTSIDE effective draws outside the region, so that its edge still
+# rests on the samples. _PULL_TOLERANCE is the precision of the pull, in sigma.
+_MIN_PULL_LEVEL = 1.0
+_MIN_DRAWS_OUTSIDE = 10
+_PULL_TOLERANCE = 1e-3
+
+# The interval types blind to an edge of the support: the ETI is built from the
+# percentiles of the draws alone, and never reaches the edge itself.
+_EDGE_BLIND_TYPES = frozenset({"eti"})
+
+
+def _level_of(pull: float) -> float:
+    """The two-sided Gaussian level of ``pull`` standard deviations, in percent."""
+    return 100.0 * math.erf(pull / math.sqrt(2.0))
+
+
+def _pull_of(level: float) -> float:
+    """The inverse of :func:`_level_of`."""
+    return float(math.sqrt(2.0) * erfinv(level / 100.0))
+
+
+def pull_is_defined(interval_type: str, bounds: Bounds) -> bool:
+    """Whether :func:`credible_pull` gives a pull of this type on this support.
+
+    It does not give an equal-tailed pull when zero is an edge of the support,
+    as for a coefficient whose prior stops at zero. Zero is then the lowest (or
+    highest) value of the posterior, outside every equal-tailed interval
+    whatever the posterior looks like: the pull would be the deepest lower
+    bound for a peak far from zero and for one at zero alike. The HDI, which
+    reaches the edge when the posterior is largest there, tells them apart.
+    """
+    zero_is_an_edge = bounds is not None and 0.0 in bounds
+    return not (zero_is_an_edge and interval_type in _EDGE_BLIND_TYPES)
+
+
+def credible_pull(
+    values: np.ndarray, interval_type: str, bounds: Bounds = None
+) -> Tuple[float, bool]:
+    """How far zero lies in one coefficient's posterior, in standard deviations.
+
+    The pull is the number of standard deviations whose two-sided Gaussian
+    level puts zero on the edge of the credible region of type
+    ``interval_type``: zero is outside every region of a lower level and
+    inside every region of a higher one. For a Gaussian posterior of mean
+    ``mu`` and width ``s`` it is ``|mu| / s`` for both types. For two
+    separate modes either side of zero the HDI pull is large, while the ETI
+    pull is close to zero, zero being the median.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        1D posterior draws of one coefficient. NaNs are ignored.
+    interval_type : str
+        A key of :data:`_INTERVAL_TYPES`.
+    bounds : (float or None, float or None), optional
+        Hard bounds of the coefficient's support, passed to the interval.
+
+    Returns
+    -------
+    (float, bool)
+        The pull, to within ``_PULL_TOLERANCE``, and whether it is only a
+        lower bound. It is one when zero lies outside the widest region the
+        draws resolve, the one leaving ``_MIN_DRAWS_OUTSIDE`` effective draws
+        out: the pull is then at least that region's. A pull below that of
+        the ``_MIN_PULL_LEVEL`` percent region, 0.013, is returned as 0.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``interval_type``, too few draws, or a pull that
+        :func:`pull_is_defined` refuses.
+    """
+    if interval_type not in _INTERVAL_TYPES:
+        raise ValueError(
+            f"Unknown interval_type {interval_type!r}; expected one of "
+            f"{sorted(_INTERVAL_TYPES)}."
+        )
+    if not pull_is_defined(interval_type, bounds):
+        raise ValueError(
+            f"No {interval_type} pull when zero is an edge of the support "
+            f"{bounds}: zero is outside every such interval, whatever the "
+            "posterior. Use the hdi."
+        )
+    interval = _INTERVAL_TYPES[interval_type]
+    values = np.asarray(values, dtype=float)
+    values = values[~np.isnan(values)]
+    top_level = 100.0 * (1.0 - _MIN_DRAWS_OUTSIDE / _effective_size(values))
+    if top_level <= _MIN_PULL_LEVEL:
+        raise ValueError(
+            f"{values.size} posterior draws are too few to locate zero in the "
+            "posterior."
+        )
+
+    def reaches_zero(pull: float) -> bool:
+        pieces = interval(values, _level_of(pull), bounds)
+        return any(low <= 0.0 <= high for low, high in pieces)
+
+    root = logging.getLogger()
+    root.addFilter(_FIRST_GETDIST_WARNING)
+    try:
+        return _bisect_pull(reaches_zero, _pull_of(top_level))
+    finally:
+        root.removeFilter(_FIRST_GETDIST_WARNING)
+
+
+def _bisect_pull(
+    reaches_zero: Callable[[float], bool], top: float
+) -> Tuple[float, bool]:
+    """The search of :func:`credible_pull`, between the pull of the
+    ``_MIN_PULL_LEVEL`` percent region and ``top``."""
+    low, high = _pull_of(_MIN_PULL_LEVEL), top
+    if reaches_zero(low):
+        return 0.0, False
+    if not reaches_zero(high):
+        return high, True
+    while high - low > _PULL_TOLERANCE:
+        middle = (low + high) / 2
+        if reaches_zero(middle):
+            high = middle
+        else:
+            low = middle
+    return (low + high) / 2, False
+
+
+class _FirstGetdistWarning(logging.Filter):
+    """Lets the first message getdist logs through, and drops the rest.
+
+    The pull search asks for the HDI at many levels. At the high ones the
+    region's tail holds a handful of draws, which arviz can count as modes of
+    their own, and getdist warns that its bandwidth failed on each of them and
+    falls back to another: harmless, but repeated for every level and every
+    coefficient. One message per run says it happened. getdist logs through
+    the root logger, so its records are told apart by the file they come from.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shown = False
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.pathname.startswith(_GETDIST_DIR):
+            return True
+        if self.shown:
+            return False
+        self.shown = True
+        record.msg = (
+            f"{record.getMessage()} (getdist, while locating zero in a "
+            "posterior; further getdist messages are not shown)"
+        )
+        record.args = ()
+        return True
+
+
+_GETDIST_DIR = os.path.dirname(getdist.__file__)
+_FIRST_GETDIST_WARNING = _FirstGetdistWarning()
 
 
 # What a report's bounds quote when the runcard does not say: shared by the

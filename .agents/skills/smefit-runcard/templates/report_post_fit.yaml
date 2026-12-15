@@ -48,6 +48,8 @@ fit: {name: ultranest_fit, path: '.'}
 #   actions_:
 #     - fits plot_coefficient_pulls
 # In a report on those fits, use {@plot_coefficient_pulls@} inside {@with fits@}.
+# For fits with posterior samples, global fits included, plot_marginal_pulls
+# reads the pulls off the posteriors instead (part 2 below).
 
 # Do not set datasets, coefficients, paths or covariance flags here: each fit
 # brings its own.
@@ -213,6 +215,16 @@ template_text: |
     #### Bounds table
 
     {@coefficient_bounds_table@}
+
+    ### Pulls
+
+    How far zero lies in the posterior of each coefficient, every other
+    coefficient integrated out, in Gaussian standard deviations: the level at
+    which the edge of the credible interval reaches zero. One plot per
+    interval type. A value marked > is beyond what the samples resolve. A
+    coefficient whose prior stops at zero has no ETI pull, marked n/a.
+
+    {@plot_marginal_pulls@}
 
     ### Mass reach
 

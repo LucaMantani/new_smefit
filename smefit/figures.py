@@ -6,7 +6,7 @@ Functions for creating figures and plots.
 
 import itertools
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 import jax.numpy as jnp
@@ -383,16 +383,68 @@ def plot_coefficient_pulls(
     `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_.
 
     ``params_to_plot`` selects and orders the rows from top to bottom.
+    For a fit with posterior samples, :func:`plot_marginal_pulls` reads the
+    pulls off the posterior instead.
     """
     pulls = fit.coefficient_pulls(params_to_plot)
+    return _pull_figure(pulls, latex_label, fit.plot_label, r"Pull ($\sigma$)")
 
+
+@figuregen
+def plot_marginal_pulls(
+    fit: FitNode,
+    latex_label: Callable,
+    params_to_plot: Sequence | str | None = None,
+    interval_types: str | Sequence | None = None,
+) -> Iterator[tuple[Figure, str]]:
+    """Plot how far zero lies in the marginal posterior of each coefficient.
+
+    Each bar is the pull of :meth:`Fit.marginal_pulls`: the Gaussian standard
+    deviations at whose level the edge of the coefficient's credible region
+    reaches zero, every other coefficient integrated out. Any fit with
+    posterior samples will do, a global fit included, and nothing is rebuilt.
+    A pull beyond what the samples resolve is a lower bound, labelled ``>``.
+    A coefficient with no pull of a type, as one whose prior stops at zero has
+    no ETI pull, keeps its row, with no bar and labelled n/a.
+
+    ``params_to_plot`` selects and orders the rows from top to bottom.
+    ``interval_types`` is the key of the bounds plot and tables, so the pulls
+    agree with the regions they draw: one figure per type, each yielded with
+    the type as its suffix, ``eti`` by default.
+    """
+    _, interval_types = bounds_settings(None, interval_types)
+    for interval_type in interval_types:
+        pulls = fit.marginal_pulls(interval_type, params_to_plot)
+        figure = _pull_figure(
+            {name: None if pull is None else pull[0] for name, pull in pulls.items()},
+            latex_label,
+            fit.plot_label,
+            rf"Pull ($\sigma$, {interval_type.upper()})",
+            lower_bounds={name for name, pull in pulls.items() if pull and pull[1]},
+        )
+        yield figure, interval_type
+
+
+def _pull_figure(
+    pulls: Mapping[str, float | None],
+    latex_label: Callable[[str], str],
+    title: str,
+    xlabel: str,
+    lower_bounds: set[str] | None = None,
+) -> Figure:
+    """One horizontal bar per coefficient, top to bottom in the order of
+    ``pulls``, with its value written beside it, ``>`` before the
+    ``lower_bounds``, and dashed lines at 1 and 2 standard deviations. A pull
+    of None is a row with no bar, labelled n/a."""
+    lower_bounds = lower_bounds or set()
+    widths = [0.0 if pull is None else pull for pull in pulls.values()]
     set_plot_style()
     fig, ax = plt.subplots(
         figsize=(8, max(3, 0.5 * len(pulls) + 1.5)), layout="constrained"
     )
     rows = np.arange(len(pulls))
     bar_height = 0.6
-    bars = ax.barh(rows, list(pulls.values()), height=bar_height)
+    bars = ax.barh(rows, widths, height=bar_height)
     ax.set_yticks(rows, [latex_label(name) for name in pulls])
     # One unit per row, and at least twice the bar height, so that a single
     # bar fills at most half of the plot. Top to bottom in the requested order.
@@ -400,20 +452,28 @@ def plot_coefficient_pulls(
     centre = (len(pulls) - 1) / 2
     ax.set_ylim(centre + half_span, centre - half_span)
     # The white box keeps the 1 and 2 sigma lines from crossing the values.
+    # With usetex a bare ">" is typeset as an inverted question mark.
     ax.bar_label(
         bars,
-        fmt="%.2f",
+        labels=[
+            (
+                "n/a"
+                if pull is None
+                else ("$>$" if name in lower_bounds else "") + f"{pull:.2f}"
+            )
+            for name, pull in pulls.items()
+        ],
         padding=4,
         fontsize=12,
         bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
     )
-    ax.set_xlim(0, 1.15 * max(1.0, max(pulls.values())))
+    ax.set_xlim(0, 1.15 * max(1.0, *widths))
     ax.set_axisbelow(True)
     ax.grid(axis="x", alpha=0.3)
     for level in (1, 2):
         ax.axvline(level, color="0.3", linestyle="--", linewidth=1.5, zorder=0.6)
-    ax.set_xlabel(r"Pull ($\sigma$)")
-    ax.set_title(fit.plot_label)
+    ax.set_xlabel(xlabel)
+    ax.set_title(title)
     return fig
 
 

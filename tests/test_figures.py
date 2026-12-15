@@ -40,6 +40,7 @@ from smefit.figures import (
     plot_data_theory_comparison,
     plot_fisher_diagonals_heatmap,
     plot_global_information_heatmap,
+    plot_marginal_pulls,
     plot_mass_reach,
     plot_mass_reach_comparison,
     plot_pca_components_heatmap,
@@ -605,6 +606,121 @@ def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested()
         plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA")
 
 
+def _quantile_draws(mean: float, width: float, size: int = 20000) -> list[float]:
+    """Draws at the Gaussian quantiles: a posterior with no sampling noise."""
+    return list(mean + width * scipy.stats.norm.ppf((np.arange(size) + 0.5) / size))
+
+
+def test_plot_marginal_pulls_draws_one_figure_per_interval_type():
+    """A global fit: one bar per coefficient, top to bottom in the order
+    asked for, one figure per interval type, suffixed with it."""
+    fit = _fit(
+        samples={"OpA": _quantile_draws(1.0, 0.5), "OpZZ": _quantile_draws(-0.3, 1.0)},
+        label="Global fit",
+    )
+
+    result = plot_marginal_pulls(
+        fit,
+        latex_label=_plain,
+        params_to_plot=["OpZZ", "OpA"],
+        interval_types=["eti", "hdi"],
+    )
+
+    assert [suffix for _, suffix in result] == ["eti", "hdi"]
+    for fig, suffix in result:
+        ax = fig.axes[0]
+        assert ax.get_title() == "Global fit"
+        assert suffix.upper() in ax.get_xlabel()
+        assert [t.get_text() for t in ax.get_yticklabels()] == ["OpZZ", "OpA"]
+        bars = sorted(ax.containers[0], key=lambda bar: bar.get_y())
+        assert [bar.get_width() for bar in bars] == pytest.approx([0.3, 2.0], abs=0.05)
+
+
+def test_plot_marginal_pulls_marks_a_lower_bound():
+    """Zero beyond what the draws resolve: the bar is a lower bound, labelled
+    with a typeset ">"."""
+    fit = _fit(
+        samples={
+            "OpA": _quantile_draws(5.0, 0.5, 10000),
+            "OpZZ": _quantile_draws(1.0, 1.0),
+        }
+    )
+
+    [(fig, _)] = plot_marginal_pulls(fit, latex_label=_plain)
+
+    labels = [text.get_text() for text in fig.axes[0].texts]
+    assert labels[0].startswith("$>$") and not labels[1].startswith("$>$")
+
+
+def test_plot_marginal_pulls_runs_on_a_saved_global_fit(tmp_path):
+    """Resolve and run the report action on a saved fit, with no database:
+    the pulls only read the stored samples."""
+    import yaml
+    from reportengine import namespaces
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    folder = tmp_path / "global"
+    _fit(
+        samples={"OpA": _quantile_draws(1.0, 0.5), "OpZZ": _quantile_draws(0.2, 1.0)}
+    ).fit_results.write(folder)
+    (folder / "input").mkdir()
+    (folder / "input" / "runcard.yaml").write_text(
+        yaml.safe_dump({"actions_": ["run_ultranest_fit"]})
+    )
+    report = {
+        "fits": [{"name": "global", "path": str(tmp_path)}],
+        "interval_types": ["eti", "hdi"],
+    }
+    config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
+    target = "plot_marginal_pulls"
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget(target, ("fits",), (), ())],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
+    builder.execute_sequential()
+
+    result = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    assert [suffix for _, suffix in result] == ["eti", "hdi"]
+
+
+def test_plot_marginal_pulls_keeps_the_row_of_a_refused_pull():
+    """A coefficient whose prior stops at zero has no ETI pull: its row stays,
+    so the ETI and HDI figures have the same rows, with no bar and n/a."""
+    fit = _fit(
+        samples={
+            "OpA": list(np.abs(_quantile_draws(0.0, 1.0))),
+            "OpZZ": _quantile_draws(1.0, 0.5),
+        }
+    )
+    fit.fit_results.prior_specs = {
+        "OpA": {"dist": "uniform", "low": 0.0, "high": 5.0},
+        "OpZZ": {"dist": "uniform", "low": -5.0, "high": 5.0},
+    }
+
+    eti, hdi = plot_marginal_pulls(
+        fit, latex_label=_plain, interval_types=["eti", "hdi"]
+    )
+
+    for fig, _ in (eti, hdi):
+        assert [t.get_text() for t in fig.axes[0].get_yticklabels()] == ["OpA", "OpZZ"]
+    eti_labels = [text.get_text() for text in eti[0].axes[0].texts]
+    assert eti_labels[0] == "n/a"
+    assert eti[0].axes[0].containers[0][0].get_width() == 0.0
+    assert [text.get_text() for text in hdi[0].axes[0].texts][0] == "0.00"
+
+
+def test_plot_marginal_pulls_defaults_to_one_eti_figure():
+    fit = _fit(samples={"OpA": _quantile_draws(1.0, 0.5)}, free=["OpA"])
+    [(_, suffix)] = plot_marginal_pulls(fit, latex_label=_plain)
+    assert suffix == "eti"
+
+
 # ---------------------------------------------------------------------------
 # plot_pca_components_heatmap / plot_pca_spectrum
 # ---------------------------------------------------------------------------
@@ -1057,6 +1173,7 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
     assert "{@plot_posterior_histograms_comparison@}" in template_text
     assert "{@with fits@}" in template_text
     assert "{@plot_posterior_histograms@}" in template_text
+    assert "{@plot_marginal_pulls@}" in template_text
     for entry in runcard["fits"]:
         folder = tmp_path / entry["name"]
         _fit(samples={"OpA": _GAUSS, "OpZZ": _GAUSS}).fit_results.write(folder)
@@ -1073,6 +1190,7 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
         [
             FuzzyTarget("plot_posterior_histograms_comparison", (), (), ()),
             FuzzyTarget("plot_posterior_histograms", ("fits",), (), ()),
+            FuzzyTarget("plot_marginal_pulls", ("fits",), (), ()),
         ],
         perform_final=False,
     )

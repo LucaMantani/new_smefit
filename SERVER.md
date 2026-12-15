@@ -187,27 +187,33 @@ view_report my_report --server private
 
 ## Share reports as links
 
-Reports on the **public** server are mirrored to a website, so you can share a
-link instead of asking people to download the report:
+The reports on both servers are mirrored to websites, so you can share a link
+instead of asking people to download the report:
 
-- index of all reports: <https://eliehammou.github.io/smefit_report_server/>
-- one report: `https://eliehammou.github.io/smefit_report_server/<report_name>/`
+| Server | Index of all reports | Access |
+|---|---|---|
+| public | <https://smefit-reports.pages.dev> | anyone with the link |
+| private | <https://smefit-reports-private.pages.dev> | shared username and password |
 
-The site is rebuilt from the server by a GitHub Actions workflow in the
-[`smefit_report_server`](https://github.com/ElieHammou/smefit_report_server)
-repository. The workflow runs every hour and skips the rebuild when nothing
+One report is at `<address>/<report_name>/`, e.g.
+`https://smefit-reports.pages.dev/my_report/`. The private site's username and
+password are handed out with the private server credentials; the browser asks
+for them once and remembers them until it is closed.
+
+The sites are rebuilt from the servers by GitHub Actions workflows in the
+private `ElieHammou/smefit_report_websites` repository, and hosted on
+Cloudflare Pages. Each runs every hour and skips the rebuild when nothing
 changed, so a new upload appears within the hour. To publish one right away,
-start the workflow by hand (this needs access to that repository):
+start the site's workflow by hand (this needs access to that repository):
 
 ```bash
-gh workflow run deploy.yml -R ElieHammou/smefit_report_server
+gh workflow run deploy-public.yml -R ElieHammou/smefit_report_websites
+gh workflow run deploy-private.yml -R ElieHammou/smefit_report_websites
 ```
 
-or use **Actions → Deploy reports → Run workflow** on GitHub. Allow a minute for
-the deploy, and up to ~10 minutes for GitHub's cache to serve the new pages.
-
-The website is **public**: anyone with a link can open a report. Only reports on
-the public server are mirrored; the private server is not.
+or use **Actions → Deploy public reports / Deploy private reports → Run
+workflow** on GitHub. The site updates when the run finishes, a few minutes at
+most.
 
 ### Building the site yourself
 

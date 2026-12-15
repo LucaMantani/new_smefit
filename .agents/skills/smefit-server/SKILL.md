@@ -132,14 +132,18 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 `smefit/report_site.py` mirrors one server's reports into a static folder that
 any static host can serve: `<name>/` per report, an `index.html` listing the
 registry, `registry.sha256` (`fingerprint` of the registry's `reports`
-section) and `robots.txt`. The public server's site is deployed by the GitHub
-Actions workflow in `ElieHammou/smefit_report_server`
-(<https://eliehammou.github.io/smefit_report_server/>), which installs smefit
-with `--no-deps` and runs `smefit_report_website`.
+section) and `robots.txt`. Both servers' sites are deployed to Cloudflare Pages
+by the workflows in the private repo `ElieHammou/smefit_report_websites`
+(`deploy-public.yml` → <https://smefit-reports.pages.dev>, `deploy-private.yml`
+→ <https://smefit-reports-private.pages.dev>, behind a shared password checked
+by a Pages Function in that repo). Each installs smefit with `--no-deps` and
+runs `smefit_report_website`; access control is the deploy's business, not
+`report_site.py`'s.
 
 - **Deployment stays outside this repo.** new_smefit is public: a private site
   deployed from here would leak report names in the Actions logs and need the
-  private tokens as secrets. Its Pages slot is kept for the docs.
+  private tokens as secrets. new_smefit's own GitHub Pages stays free for
+  the docs.
 - **No reportengine or JAX.** `report_site.py` imports only `server_utils`, and
   `smefit_report_website.py` uses plain logging, not `reportengine.colors` like
   the other scripts. `test_runs_without_reportengine_or_jax` enforces it, since

@@ -255,8 +255,9 @@ smefit_report_website --fingerprint --server public
 Each report keeps only what a browser needs (html, css, js, images, csv and
 pdf). The index page lists every report in the registry, newest first, with
 its date, uploader, project and comment. A report that cannot be published
-(missing archive, no `index.html`, unsafe archive contents) is listed as
-unavailable instead of failing the build.
+(missing archive, no `index.html`, unsafe archive contents, or a reserved name:
+`index.html`, `404.html`, `robots.txt`, `registry.sha256` or anything starting
+with `_`) is listed as unavailable instead of failing the build.
 
 ---
 

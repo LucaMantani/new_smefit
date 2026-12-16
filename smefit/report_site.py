@@ -11,6 +11,8 @@ report can be shared as a link instead of downloaded:
   failing the build;
 - ``registry.sha256``: the ``fingerprint`` of the registry's reports, so a
   deploy can be skipped when nothing changed;
+- ``404.html``: what the host serves for an unknown address, such as the link of
+  a report since renamed or removed;
 - ``robots.txt``: keeps search engines away. This is not access control.
 
 The site is rebuilt from scratch every time and the server stays the source of
@@ -57,6 +59,11 @@ log = logging.getLogger(__name__)
 
 FINGERPRINT_FILE = "registry.sha256"
 INDEX_FILE = _RESOURCE_MARKERS["report"]
+NOT_FOUND_FILE = "404.html"
+ROBOTS_FILE = "robots.txt"
+
+# The site's own files: a report's folder cannot take one of these names.
+RESERVED_NAMES = frozenset({FINGERPRINT_FILE, INDEX_FILE, NOT_FOUND_FILE, ROBOTS_FILE})
 
 # Only what a browser needs to render a report and follow its links (reports
 # link every figure to its PDF); everything else (tex, pkl, yaml, md,
@@ -140,6 +147,10 @@ def _check_name(name: str) -> None:
         or "\x00" in name
     ):
         raise ReportError(f"unsafe report name {name!r}")
+    # Cloudflare Pages gives some top-level names starting with "_" a meaning
+    # (it runs _worker.js in place of the private site's password check).
+    if name.startswith("_") or name.lower() in RESERVED_NAMES:
+        raise ReportError(f"reserved report name {name!r}")
 
 
 def _safe_member_path(member: tarfile.TarInfo) -> pathlib.PurePosixPath:
@@ -293,6 +304,24 @@ document.getElementById("project-filter").addEventListener("change", function (e
 """
 
 
+# The link is absolute: this page is served at whatever address was asked for.
+_NOT_FOUND_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Report not found - SMEFiT reports</title>
+</head>
+<body style="font-family: system-ui, sans-serif; margin: 2rem">
+<h1>Report not found</h1>
+<p>It may have been renamed or removed, or not be published yet.</p>
+<p><a href="/">See all reports</a></p>
+</body>
+</html>
+"""
+
+
 def _cell(value: Any) -> str:
     return html.escape(str(value)) if value not in (None, "") else ""
 
@@ -370,7 +399,8 @@ def build_site(out: pathlib.Path, server: str | None = None) -> list[Report]:
             reports.append(Report(name, meta, available=True))
 
     (out / INDEX_FILE).write_text(render_index(reports, digest))
-    (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
+    (out / NOT_FOUND_FILE).write_text(_NOT_FOUND_PAGE)
+    (out / ROBOTS_FILE).write_text("User-agent: *\nDisallow: /\n")
     (out / FINGERPRINT_FILE).write_text(digest + "\n")
     published = sum(r.available for r in reports)
     log.info(

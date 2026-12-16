@@ -133,7 +133,7 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 `smefit/report_site.py` mirrors one server's reports into a static folder that
 any static host can serve: `<name>/` per report, an `index.html` listing the
 registry, `registry.sha256` (`fingerprint` of the registry's `reports`
-section) and `robots.txt`. Both servers' sites are deployed to Cloudflare Pages
+section), `404.html` (served for unknown addresses) and `robots.txt`. Both servers' sites are deployed to Cloudflare Pages
 by the workflows in the private repo `ElieHammou/smefit_report_websites`
 (`deploy-public.yml` → <https://smefit-reports.pages.dev>, `deploy-private.yml`
 → <https://smefit-reports-private.pages.dev>, behind a shared password checked
@@ -160,6 +160,12 @@ runs `smefit_report_website`; access control is the deploy's business, not
   uploaded under, and `rename` (`smefit_mv`) moves the tarball without
   repacking it, so it can differ from the report's current name. The folder is
   stripped and the report published as `<current name>/`.
+- **Reserved names.** A report named like one of the site's own files
+  (`RESERVED_NAMES`) or starting with `_` (special to Cloudflare Pages, e.g.
+  `_worker.js`) is listed as unavailable. A new top-level site file goes in
+  `RESERVED_NAMES`.
+- **A missing `registry.json` fails the build**, unlike elsewhere: it is briefly
+  absent while `_write_registry` replaces it, and must not empty the site.
 - **A failed download fails the build.** It is deliberately not caught per
   report, so a server outage cannot deploy a site of "unavailable" reports.
 - **What is kept**: `KEPT_SUFFIXES` (html, css, js, images, csv, pdf). Reports

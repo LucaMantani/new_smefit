@@ -232,6 +232,35 @@ def test_unsafe_report_name_is_rejected(
     assert "unsafe report name" in (report.error or "")
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "index.html",
+        "Index.html",
+        "404.html",
+        "robots.txt",
+        "registry.sha256",
+        "_worker.js",
+    ],
+)
+def test_reserved_report_name_is_rejected(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path, name: str
+) -> None:
+    """Such a report is unavailable; the site's own files and the others are intact."""
+    serve(
+        fake_server,
+        {name: META_OLD, "good": META_NEW},
+        {name: report_tarball(name), "good": report_tarball("good")},
+    )
+    reports = build(tmp_path)
+    assert not reports[name].available
+    assert "reserved report name" in (reports[name].error or "")
+    assert reports["good"].available
+    site = tmp_path / "site"
+    assert {p.name for p in site.iterdir() if p.is_dir()} == {"good"}
+    assert {p.name for p in site.iterdir() if p.is_file()} == report_site.RESERVED_NAMES
+
+
 def test_broken_report_does_not_stop_the_others(
     fake_server: FakeWebDAV, tmp_path: pathlib.Path
 ) -> None:
@@ -296,6 +325,17 @@ def test_site_files_and_fingerprint(
         reports
     )
     assert 'name="robots" content="noindex' in (site / "index.html").read_text()
+
+
+def test_not_found_page_links_to_the_index(
+    fake_server: FakeWebDAV, tmp_path: pathlib.Path
+) -> None:
+    """Served at any unknown address, so a relative link would be dead too."""
+    serve(fake_server, {}, {})
+    build(tmp_path)
+    page = (tmp_path / "site" / "404.html").read_text()
+    assert "Report not found" in page
+    assert 'href="/"' in page
 
 
 def test_refuses_non_empty_output(

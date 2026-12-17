@@ -33,7 +33,12 @@ from smefit.core import Coefficient, CoefficientGroup, DataGroup, TheoryGroup
 from smefit.credible_intervals import _INTERVAL_TYPES
 from smefit.external_chi2 import load_external_chi2
 from smefit.fisher import _fisher_in_pca_basis
-from smefit.fit_result import CONTOUR_STYLES, Fit, _fit_in_pca_basis
+from smefit.fit_result import (
+    CONTOUR_STYLES,
+    Fit,
+    _fit_in_pca_basis,
+    _parse_fit_action,
+)
 from smefit.latex_labels import make_latex_label
 from smefit.loader import load_dataset, load_scales, load_theory
 from smefit.model import EFTModel
@@ -75,6 +80,28 @@ _FIT_SETUP_KEYS = (
 
 class smefitConfig(Config):
     """smefit Config class."""
+
+    def parse_actions_(self, actions: list) -> list:
+        """Parse `actions_`, rejecting a runcard that runs more than one fit.
+
+        Every fit action writes `<output_path>/fit_results.json`, so a second
+        one would silently overwrite the first; and a fit loaded back from the
+        folder reads how it was produced off its runcard's fit action, which
+        must therefore be the one that wrote the file. Fit actions are
+        recognised by `_parse_fit_action`, whatever namespace they run under.
+        """
+        targets = super().parse_actions_(actions)
+        # FuzzyTarget, or a plain tuple for old-style actions: the name leads both
+        fit_actions = [t[0] for t in targets if _parse_fit_action(t[0]) is not None]
+        if len(fit_actions) > 1:
+            raise ConfigError(
+                f"actions_ runs {len(fit_actions)} fits ({', '.join(fit_actions)}), "
+                "but a runcard runs a single fit: each writes "
+                "<output_path>/fit_results.json, so they would overwrite each "
+                "other. Split them into one runcard per fit, and compare the "
+                "fits in a report runcard that lists them under 'fits:'."
+            )
+        return targets
 
     def parse_data_path(self, data_path: str | pathlib.Path) -> pathlib.Path:
         """Parse `data_path`, the commondata directory holding `<dataset>.yaml`.

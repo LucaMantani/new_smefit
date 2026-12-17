@@ -1801,3 +1801,38 @@ def test_parse_fit_loads_a_single_fit(cfg, tmp_path):
     fit = cfg.parse_fit({"name": "fit_a", "path": str(tmp_path)})
 
     assert fit.fit_name == "fit_a"
+
+
+# ---------------------------------------------------------------------------
+# parse_actions_
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        ["run_analytic_fit", "run_individual_analytic_fits"],
+        ["run_analytic_fit", "run_hessian_fit"],
+        ["run_individual_hessian_fits", "run_individual_analytic_fits"],
+        ["run_analytic_fit", "pcabasis run_analytic_fit"],
+    ],
+)
+def test_parse_actions_rejects_more_than_one_fit(cfg, actions):
+    """Every fit action writes <output_path>/fit_results.json, so a second one
+    would overwrite the first, and the folder would then be read back as the
+    fit of the first action (issue #188)."""
+    with pytest.raises(ConfigError, match="runs 2 fits"):
+        cfg.parse_actions_(actions)
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        ["run_analytic_fit"],
+        ["run_analytic_fit", "report(main=True)", "run_pca"],
+        ["report(main=True)"],
+    ],
+)
+def test_parse_actions_accepts_a_single_fit(cfg, actions):
+    targets = cfg.parse_actions_(actions)
+    assert [t.name for t in targets] == [a.split("(")[0] for a in actions]

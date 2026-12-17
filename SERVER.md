@@ -9,7 +9,12 @@ Two servers are available: `public` and `private`.
 - Private credentials configured → **private server** used by default.
 - No credentials → **public server** (bundled read-only access, no setup needed).
 
-Use `--server public` or `--server private` to override explicitly.
+Use `--server public` or `--server private` (`-s`) to override explicitly.
+
+**Options are spelled the same in every command**, with the same short form:
+`-s/--server`, `-p/--project`, `-l/--local`, `-c/--comment` (the comment text;
+`smefit_ls -c/--comments` shows comments), `-f/--force`, `-v/--view` (`smefit_get`).
+`smefit_ls` adds its own filters: `-u/--user`, `-g/--grep`, `-n/--last`, `-t/--type`.
 
 ---
 
@@ -82,10 +87,26 @@ smefit_ls bin --type fit   # filter by resource type: fit, report, or misc
 
 # Filter fits/reports/registry by project label
 smefit_ls fit --project linear_fits
+smefit_ls fit --project              # choose the project from a numbered list
+
+# Show only resources uploaded by someone (case-insensitive; `bin`: deleted by)
+smefit_ls fit --user Alice
+
+# Show only resources whose name contains a pattern (case-insensitive)
+smefit_ls fit --grep FCCee
+
+# The 10 most recent fits, newest first (N per table for `registry`)
+smefit_ls fit --last 10
+
+# Show the comment column (hidden by default); works with every resource type and --local
+smefit_ls fit -c
 
 # Target a specific server
 smefit_ls registry --server public
 ```
+
+Every option has a short form: `-s/--server`, `-p/--project`, `-u/--user`, `-g/--grep`,
+`-n/--last`, `-t/--type`, `-c/--comments`, `-l/--local` (e.g. `smefit_ls fit -p linear_fits -c`).
 
 `smefit_ls registry` output example:
 
@@ -113,8 +134,8 @@ smefit_ls registry --server public
 # Upload a fit — prompts for an optional comment, then project selection
 smefit_upload fit my_fit
 
-# Pass a comment directly with -m to skip the interactive prompt
-smefit_upload fit my_fit -m "baseline run, no RGE"
+# Pass a comment directly with -c to skip the interactive prompt
+smefit_upload fit my_fit -c "baseline run, no RGE"
 
 # Upload from a specific local path
 smefit_upload fit my_fit /path/to/my_fit
@@ -130,7 +151,7 @@ smefit_upload misc output.pkl
 smefit_upload misc results/run1/output.pkl /local/path/output.pkl
 ```
 
-The comment is stored in the registry and shown in `smefit_ls` output.
+The comment is stored in the registry and shown by `smefit_ls -c`.
 After the comment prompt, you are shown the project list and can pick one by number
 (press Enter to skip). Use `--project NAME` to assign a project non-interactively.
 
@@ -236,7 +257,7 @@ entry (date, deleter, comment, original metadata) is written to `bin/registry_bi
 smefit_rm fit my_fit
 
 # Provide comment inline to skip the prompt
-smefit_rm fit my_fit -m "superseded by v2"
+smefit_rm fit my_fit -c "superseded by v2"
 
 # Move multiple resources to bin at once (same comment applied to all)
 smefit_rm fit fit_a fit_b fit_c
@@ -331,6 +352,7 @@ If it ever drifts out of sync (e.g. files moved outside these tools), rebuild it
 `smefit_server sync`.
 
 For fits, every archive is downloaded to re-detect `has_rge`. For reports, only names are
-listed (no download needed). Existing `created_at` and `uploaded_by` values are preserved
-where possible; entries not previously in the registry receive the current time as a fallback.
+listed (no download needed). Every entry keeps its existing metadata (`created_at`,
+`uploaded_by`, comment, project, ...) and the project list is kept; only `has_rge` is
+re-derived. Entries not previously in the registry receive the current time as `created_at`.
 Requires write credentials.

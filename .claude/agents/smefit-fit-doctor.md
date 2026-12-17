@@ -126,7 +126,8 @@ Work through these in order; stop as soon as you have a confident root cause.
 5. **Only reproduce dynamically if steps 1–4 don't already explain it, and
    always reproduce as cheaply as possible.** Never re-run the user's full
    configuration to completion as the first repro attempt. Prefer, in order:
-   a. The `chi2_timing` action (`time_likelihood.yaml` template) to check
+   a. The `chi2_timing` action (optional in the `ultranest_fit.yaml` and
+      `blackjax_fit.yaml` templates) to check
       whether the likelihood itself is slow, before blaming the sampler.
    b. A reduced sampler config — lower `min_num_live_points` / `min_ess` /
       `n_live`, or add `-f32` — to get a fast pass/fail signal on whether the

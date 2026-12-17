@@ -193,6 +193,15 @@ def _remote_path(resource_type: str, resource_name: str) -> str:
     return f"{_REMOTE_DIRS[resource_type]}/{resource_name}.tar.gz"
 
 
+def _check_archivable_name(resource_type: str, resource_name: str) -> None:
+    """Refuse a fit or report name containing ``/``; misc names are paths."""
+    if resource_type in _ARCHIVABLE_TYPES and "/" in resource_name:
+        raise ServerError(
+            f"Invalid {resource_type} name '{resource_name}': "
+            "fit and report names cannot contain '/'."
+        )
+
+
 def _compress(
     source: pathlib.Path,
     archive_path: pathlib.Path,
@@ -215,10 +224,30 @@ def _compress(
         tar.add(source, arcname=arcname or source.name, filter=_filter)
 
 
-def _extract(archive_path: pathlib.Path, dest: pathlib.Path) -> None:
+def _extract(
+    archive_path: pathlib.Path,
+    dest: pathlib.Path,
+    root_name: str | None = None,
+) -> None:
+    """Extract *archive_path* into *dest*.
+
+    An archive's top-level directory carries the name the resource was uploaded
+    under, which a server-side rename (``smefit_mv``) does not change. Passing
+    *root_name* extracts that directory under *root_name* instead, so the local
+    copy always matches the name the resource has on the server.
+    """
     log.info("Extracting to %s ...", dest)
+
+    def _filter(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+        if root_name is not None:
+            parts = pathlib.PurePosixPath(member.name).parts
+            member = member.replace(
+                name=str(pathlib.PurePosixPath(root_name, *parts[1:])), deep=False
+            )
+        return tarfile.data_filter(member, path)
+
     with tarfile.open(archive_path, "r:gz") as tar:
-        tar.extractall(dest)
+        tar.extractall(dest, filter=_filter)
 
 
 def _ensure_remote_path(client: Any, path: str) -> None:
@@ -434,6 +463,8 @@ def rename(
         )
     if new_name is None and comment is None:
         raise ServerError("Provide a new name, a --comment, or both.")
+    if new_name is not None:
+        _check_archivable_name(resource_type, new_name)
     client = _get_client(server, need_write=True)
     if new_name is not None and new_name != old_name:
         old_remote = _remote_path(resource_type, old_name)
@@ -778,6 +809,7 @@ class Uploader:
             local_path = pathlib.Path.cwd() / resource_name
             resource_name = pathlib.Path(resource_name).name
         local_path = pathlib.Path(local_path)
+        _check_archivable_name(resource_type, resource_name)
 
         if not local_path.exists():
             raise ServerError(f"Local path does not exist: {local_path}")
@@ -986,7 +1018,7 @@ class Downloader:
             archive = pathlib.Path(tmpdir) / f"{resource_name}.tar.gz"
             log.info("Downloading %s ...", remote)
             self._client.download_sync(remote_path=remote, local_path=str(archive))
-            _extract(archive, local_path)
+            _extract(archive, local_path, root_name=resource_name)
 
         if resource_type == "fit":
             self._inject_fit_files(resource_name, local_path)
@@ -1059,13 +1091,16 @@ def sync_registry(server: str | None = None) -> dict:
 
     For fits, archives are downloaded to re-detect has_rge.
     For reports, only names are listed (no archive inspection needed).
-    Existing 'created_at' and 'uploaded_by' values are preserved where known.
+    Every entry starts from its old registry entry, so its metadata (comment,
+    project, ...) survives; only has_rge is re-derived. The project list is
+    kept. Resources no longer on the server are dropped.
     Returns the new registry dict.
     """
     client = _get_client(server, need_write=True)
     old_registry = _read_registry(client)
     now = datetime.datetime.now().isoformat(timespec="seconds")
     registry = _empty_registry()
+    registry["projects"] = old_registry["projects"]
 
     for fit_name in _list_resource_names(client, "fit"):
         try:
@@ -1088,11 +1123,12 @@ def sync_registry(server: str | None = None) -> dict:
                         )
             old = old_registry["fits"].get(fit_name, {})
             registry["fits"][fit_name] = {
-                "created_at": old.get("created_at", now),
+                "created_at": now,
+                "rge_path": None,
+                "runcard_path": None,
+                "uploaded_by": None,
+                **old,
                 "has_rge": has_rge,
-                "rge_path": old.get("rge_path"),
-                "runcard_path": old.get("runcard_path"),
-                "uploaded_by": old.get("uploaded_by"),
             }
         except Exception as exc:
             log.warning("Skipping fit '%s': %s", fit_name, exc)
@@ -1102,8 +1138,9 @@ def sync_registry(server: str | None = None) -> dict:
             log.info("Registering report %s ...", report_name)
             old = old_registry["reports"].get(report_name, {})
             registry["reports"][report_name] = {
-                "created_at": old.get("created_at", now),
-                "uploaded_by": old.get("uploaded_by"),
+                "created_at": now,
+                "uploaded_by": None,
+                **old,
             }
         except Exception as exc:
             log.warning("Skipping report '%s': %s", report_name, exc)

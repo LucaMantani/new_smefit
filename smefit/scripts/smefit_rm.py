@@ -43,12 +43,13 @@ def main():
         help="Skip confirmation prompt.",
     )
     parser.add_argument(
-        "-m",
-        "--message",
+        "-c",
+        "--comment",
         default=None,
         help="Deletion comment stored in the bin registry (prompted interactively if omitted).",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -61,7 +62,7 @@ def main():
 
     from smefit.server_utils import ServerError, trash
 
-    message = args.message
+    message = args.comment
     if message is None:
         try:
             message = input("Deletion comment (press Enter to skip): ").strip() or None

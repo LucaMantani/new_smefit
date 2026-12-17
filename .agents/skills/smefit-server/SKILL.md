@@ -119,16 +119,17 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 4. **`_empty_registry()`** always includes `"projects": []`. Migration from old flat format happens in `_read_registry`.
 5. **`trash()` not `delete()`**: `smefit_rm` moves to `bin/` to avoid data loss.
 6. **Fit sub-files**: rge and runcard are stored separately and must be moved/deleted/trashed alongside the main archive.
-7. **`sync_registry` rebuilds from scratch** but must preserve the managed lists — `projects` survives via the `_empty_registry` merge. Any new managed list needs the same treatment.
+7. **`sync_registry` rebuilds from the resources on the server** but must not lose metadata: each entry starts from its old registry entry (only `has_rge` is re-derived), and the managed lists are copied over explicitly — `projects` today. Any new managed list needs the same treatment.
 8. **`Uploader.upload()` takes an optional `project` kwarg**, stored in the registry entry.
 9. **One name per user**: `uploaded_by` / `deleted_by` always come from `user_name()` — the top-level `name` of `~/.config/smefit/server.yaml` (a legacy per-profile `name` is still read as a fallback), else `server_utils.ANONYMOUS` — on either server and for `smefit_upload --local`. Never guess a name (e.g. `getpass.getuser()`) or read one off a profile yourself; setup writes no `name` rather than `"anonymous"`.
 10. **One setup implementation**: `smefit_setup_server.py` owns it (`add_arguments` / `run`); `smefit_server setup` calls the same two functions.
+11. **Same option, same name, same letter in every script**: `-s/--server`, `-p/--project`, `-l/--local`, `-c/--comment` (comment text; `-c/--comments` in `smefit_ls`), `-f/--force`, `-v/--view`, plus `smefit_ls`'s `-u/--user`, `-g/--grep`, `-n/--last`, `-t/--type`. A comment is always `--comment`, never `--message`. `SHORT_OPTIONS` in `tests/test_server_scripts.py` is the reference and the test enforces it on every script (the setup script takes no short options); a new option with a short form is added there first.
 
 ## How to add a new metadata field
 
 1. Add to the `entry` dict in `Uploader.upload()`.
 2. Add to `sync_registry()` if it should survive a resync (preserve from old registry).
-3. Update `_fit_rows` / `_report_rows` in `smefit_ls.py` — show column only when at least one resource has it set.
+3. Update `_fit_rows` / `_report_rows` in `smefit_ls.py` — show column only when at least one resource has it set. The Comment column is the exception: it is also gated on `-c/--comments` (the `show_comments` argument of every `_*_rows` builder), so long comments don't widen the table by default.
 4. Document in `SERVER.md`.
 
 ## How to add a new CLI command
@@ -137,6 +138,7 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 2. Register in `pyproject.toml` under `[project.scripts]`.
 3. Import server functions from `smefit.server_utils`.
 4. Add to the CLI command table above and to `SERVER.md`.
+   Reuse the shared options (design rule 11) rather than inventing new spellings.
 5. **Update `_COMMANDS` in `smefit/scripts/smefit_server.py`** — the tutorial must stay in sync with the actual command set and descriptions. Keep descriptions accurate (e.g. "Move to bin" not "Delete"). Continuation lines in multi-line descriptions use a plain `\n` with no extra leading spaces; `_print_tutorial` handles alignment automatically via `cmd_w + 10`.
 
 ## WebDAV client cheatsheet

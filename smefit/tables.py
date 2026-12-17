@@ -8,13 +8,14 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 import pandas as pd
-from reportengine.table import table
+from reportengine.table import table as csv_table
 
 from smefit.core import CoefficientGroup
 from smefit.credible_intervals import bounds_settings
 from smefit.dataset_chi2 import UNGROUPED
 from smefit.fisher import AggregateFisherNode
 from smefit.fit_result import Fit, FitNode
+from smefit.latex_tables import table
 from smefit.pca import PCA
 from smefit.plot_utils import select_params
 
@@ -451,9 +452,6 @@ class _Chi2Comparison:
             ]
         return cells
 
-    def blank(self) -> list[str]:
-        return [""] * (len(self.labels) * (1 + len(self.points)))
-
     def total(self, round_val: int) -> list[str]:
         """The line over every dataset, each counted once however many groups
         list it."""
@@ -512,8 +510,9 @@ def datasets_chi2_comparison_table(
     pd.DataFrame
         Index = (group label, dataset label): a block per group, in order of
         first appearance and ``Other`` last, listing the datasets any fit has
-        in it and ending in a ``Total`` row, blocks separated by a blank row
-        ``("", "")``; then ``(All, Total)`` over every dataset. Columns, for
+        in it and ending in a ``Total`` row; then ``(All, Total)`` over every
+        dataset. The first level carries the grouping: the report and the
+        ``.tex`` draw a block per group, with no separator rows. Columns, for
         each fit: ``(<fit label>, N_dat, "")``, ``(<fit label>, chi2/N_dat,
         best fit)`` and, with ``show_baseline_chi2``, ``(<fit label>,
         chi2/N_dat, baseline)``. Each fit has its own ``N_dat``, since fits may
@@ -541,8 +540,6 @@ def datasets_chi2_comparison_table(
             )
         index.append((latex_label(group), _TOTAL))
         cells.append(comparison.line(in_group, round_val))
-        index.append(("", ""))
-        cells.append(comparison.blank())
     # ...but counts once in the overall total
     index.append((_ALL, _TOTAL))
     cells.append(comparison.total(round_val))
@@ -608,7 +605,8 @@ def data_groups_chi2_comparison_table(
     return pd.DataFrame(cells, index=pd.Index(index), columns=comparison.columns())
 
 
-@table
+# its cells are markdown links: write_dataset_table is its LaTeX form
+@csv_table
 def dataset_table(dataset_info: Sequence) -> pd.DataFrame:
     """The datasets of the runcard, as :func:`write_dataset_table` lists them.
 

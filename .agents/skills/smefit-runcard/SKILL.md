@@ -42,7 +42,7 @@ code and kept in sync by CI:
 
 2. **Resolve `data_path` / `theory_path`**. Prefer the shareable prefix form —
    `data_path: smefit_database/commondata`, `theory_path: smefit_database/theory` —
-   which smefit resolves through the machine-specific `.config/paths.yaml`
+   which smefit resolves through the machine-specific `.config/smefit_paths.yaml`
    (created once by the interactive `smefit_setup_local` command; any key in
    that file works as a prefix, and absolute paths still work too). Check the
    setup by running the smefit-datasets skill's locate script — it lives in the
@@ -80,7 +80,7 @@ code and kept in sync by CI:
 ## Minimal skeleton
 
 ```yaml
-data_path: smefit_database/commondata    # prefix resolved via .config/paths.yaml
+data_path: smefit_database/commondata    # prefix resolved via .config/smefit_paths.yaml
 theory_path: smefit_database/theory
 use_theory_covmat: True
 use_t0: True

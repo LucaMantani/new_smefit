@@ -101,7 +101,7 @@ def load_keys():
 
 
 def find_paths_config():
-    """Locate the machine-specific .config/paths.yaml (created by smefit_setup_local).
+    """Locate the machine-specific .config/smefit_paths.yaml (created by smefit_setup_local).
 
     Mirrored verbatim in ../../smefit-datasets/scripts/smefit_db.py — each skill
     directory has to stand alone (see the skills README.md), so keep the two
@@ -109,21 +109,22 @@ def find_paths_config():
     """
     # 1. Walk up from cwd (covers running inside the repo or a work dir below it).
     for parent in [Path.cwd()] + list(Path.cwd().parents):
-        candidate = parent / ".config" / "paths.yaml"
+        candidate = parent / ".config" / "smefit_paths.yaml"
         if candidate.is_file():
             return candidate
     # 2. Script-relative repo root (.agents/skills/<skill>/scripts/ -> repo).
-    candidate = Path(__file__).resolve().parents[4] / ".config" / "paths.yaml"
+    candidate = Path(__file__).resolve().parents[4] / ".config" / "smefit_paths.yaml"
     if candidate.is_file():
         return candidate
     # 3. Ask an installed smefit where its config lives (smefit.paths only
-    #    imports pathlib+yaml, so this subprocess is cheap).
+    #    imports pathlib+yaml, so this subprocess is cheap). Loading it first
+    #    renames a config still under its legacy name, .config/paths.yaml.
     try:
         out = subprocess.run(
             [
                 sys.executable,
                 "-c",
-                "from smefit.paths import USER_PATHS_CONFIG; print(USER_PATHS_CONFIG)",
+                "import smefit.paths as p; p.load_user_paths(); print(p.USER_PATHS_CONFIG)",
             ],
             capture_output=True,
             text=True,
@@ -140,7 +141,7 @@ def find_paths_config():
 
 class PathResolver:
     """Mirror of smefit.paths.resolve_path: expand prefix-relative runcard paths
-    (e.g. smefit_database/commondata) using .config/paths.yaml, longest key first.
+    (e.g. smefit_database/commondata) using .config/smefit_paths.yaml, longest key first.
     Standard prefixes that are not configured are reported as errors."""
 
     def __init__(self, standard_prefixes):
@@ -163,7 +164,7 @@ class PathResolver:
 
     @staticmethod
     def looks_prefix_relative(path_str):
-        """True for a bare 'name/sub/...' path, i.e. one that paths.yaml could
+        """True for a bare 'name/sub/...' path, i.e. one that smefit_paths.yaml could
         have expanded. Absolute, '~'- and '.'-rooted paths never are."""
         head = path_str.split("/", 1)[0]
         return "/" in path_str and head != "" and not head.startswith(("~", "."))
@@ -176,7 +177,7 @@ class PathResolver:
                 return str(self.user_paths[key]).rstrip("/") + path_str[len(key) :]
         for prefix in self.standard_prefixes:
             if self.has_prefix(path_str, prefix):
-                where = self.config_file or ".config/paths.yaml (none found)"
+                where = self.config_file or ".config/smefit_paths.yaml (none found)"
                 rep.error(
                     f"{label}: '{path_str}' uses the '{prefix}' prefix but it is "
                     f"not configured in {where} — run 'smefit_setup_local'"
@@ -845,10 +846,10 @@ def main():
     check_actions(runcard, rep, nonlinear_exprs)
     check_top_level(runcard, keys, rep)
     # Only relevant once a path in this runcard actually needed the config: a
-    # runcard using absolute paths does not care that paths.yaml is missing.
+    # runcard using absolute paths does not care that smefit_paths.yaml is missing.
     if resolver.saw_unresolvable_prefix:
         rep.warnings.append(
-            "no .config/paths.yaml found — prefix-relative paths (e.g. "
+            "no .config/smefit_paths.yaml found — prefix-relative paths (e.g. "
             "smefit_database/commondata) cannot be resolved; run 'smefit_setup_local'"
         )
 

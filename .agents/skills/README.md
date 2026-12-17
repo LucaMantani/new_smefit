@@ -103,5 +103,5 @@ cloning this repo. When editing skills, preserve these invariants:
 4. **Scripts never import smefit** — stdlib + pyyaml only, so they work before
    the environment is set up.
 5. **No skill-owned user state** — machine-specific configuration belongs to
-   smefit itself (the git-ignored `.config/paths.yaml` managed by
+   smefit itself (the git-ignored `.config/smefit_paths.yaml` managed by
    `smefit_setup_local`); skill scripts only read it, never write it.

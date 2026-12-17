@@ -71,7 +71,7 @@
     "smefit_database",
     "smefit_results"
   ],
-  "paths_config": ".config/paths.yaml",
+  "paths_config": ".config/smefit_paths.yaml",
   "prior_dists": {
     "gaussian": [
       "mean",

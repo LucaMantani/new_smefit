@@ -1,6 +1,6 @@
 """User-specific path configuration for smefit.
 
-Paths are stored in <new_smefit>/.config/paths.yaml with one key per directory:
+Paths are stored in <new_smefit>/.config/smefit_paths.yaml with one key per directory:
 
     new_smefit:      /path/to/new_smefit
     smefit_database: /path/to/smefit_database
@@ -29,14 +29,24 @@ import yaml
 
 log = logging.getLogger(__name__)
 
-# Repo-local config — machine-specific, listed in .gitignore
-USER_PATHS_CONFIG = pathlib.Path(__file__).parents[1] / ".config" / "paths.yaml"
+# Repo-local config — machine-specific, listed in .gitignore. Named after the
+# package because in a non-editable install `.config/` sits in site-packages.
+USER_PATHS_CONFIG = pathlib.Path(__file__).parents[1] / ".config" / "smefit_paths.yaml"
+# Name used before the rename; picked up once by `load_user_paths`.
+_LEGACY_PATHS_CONFIG = USER_PATHS_CONFIG.with_name("paths.yaml")
 
 _STANDARD_PREFIXES = ("new_smefit", "smefit_database", "smefit_results")
 
 
 def load_user_paths() -> dict:
-    """Load .config/paths.yaml, returning an empty dict if absent."""
+    """Load .config/smefit_paths.yaml, returning an empty dict if absent.
+
+    A config still under its legacy name, ``.config/smefit_paths.yaml``, is renamed
+    to the current one first, so existing setups keep working.
+    """
+    if not USER_PATHS_CONFIG.exists() and _LEGACY_PATHS_CONFIG.exists():
+        _LEGACY_PATHS_CONFIG.rename(USER_PATHS_CONFIG)
+        log.info("Renamed %s to %s", _LEGACY_PATHS_CONFIG, USER_PATHS_CONFIG)
     if not USER_PATHS_CONFIG.exists():
         return {}
     with open(USER_PATHS_CONFIG) as f:
@@ -160,11 +170,11 @@ def resolve_fit_dir(name: str, path: str | pathlib.Path | None = None) -> pathli
 def resolve_path(path_str: str) -> str:
     """Resolve a prefix-relative path using the user paths config.
 
-    Any key in paths.yaml is a valid prefix. User-defined aliases
+    Any key in smefit_paths.yaml is a valid prefix. User-defined aliases
     (e.g. lhc_database) are resolved the same way as the standard prefixes.
 
     Paths that do not start with any known prefix are returned unchanged.
-    Run 'smefit_setup_local' to create paths.yaml if it does not exist yet.
+    Run 'smefit_setup_local' to create smefit_paths.yaml if it does not exist yet.
     """
     user_paths = load_user_paths()
 
@@ -174,7 +184,7 @@ def resolve_path(path_str: str) -> str:
             rest = path_str[len(key) :]
             return user_paths[key].rstrip("/") + rest
 
-    # Standard prefix matched but not in config — paths.yaml is missing or incomplete
+    # Standard prefix matched but not in config — smefit_paths.yaml is missing or incomplete
     for prefix in _STANDARD_PREFIXES:
         if path_str == prefix or path_str.startswith(prefix + "/"):
             raise ValueError(

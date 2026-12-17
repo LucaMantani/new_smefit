@@ -12,14 +12,14 @@ with `scripts/validate_runcard.py`.
 Runcard paths (`data_path`, `theory_path`, `external_chi2[*].path`,
 `external_chi2[*].rg_matrix`, `rge.rg_matrix`, `bayesian_update[.path]`,
 `fits[*].path`) support prefix-relative form,
-resolved via the machine-specific `.config/paths.yaml` (created by
+resolved via the machine-specific `.config/smefit_paths.yaml` (created by
 `smefit_setup_local`). Standard prefixes: `new_smefit`, `smefit_database`, `smefit_results`.
 From `smefit.paths`:
 
 ```
 User-specific path configuration for smefit.
 
-Paths are stored in <new_smefit>/.config/paths.yaml with one key per directory:
+Paths are stored in <new_smefit>/.config/smefit_paths.yaml with one key per directory:
 
     new_smefit:      /path/to/new_smefit
     smefit_database: /path/to/smefit_database
@@ -79,7 +79,7 @@ The entry is the name of the fit, or a mapping
 
 Without ``path`` the fit is looked up in ``smefit_results/fits/`` and
 downloaded from the server if it is not there yet, exactly as for
-``fits``. ``path`` is resolved through ``.config/paths.yaml`` like any
+``fits``. ``path`` is resolved through ``.config/smefit_paths.yaml`` like any
 other path.
 
 Returns the entry with ``path`` replaced by the resolved directory of
@@ -191,7 +191,7 @@ Parse `data_path`, the commondata directory holding `<dataset>.yaml`.
 
 Accepts an absolute path, or the shareable prefix form
 (`smefit_database/commondata`) resolved through the machine-specific
-`<new_smefit>/.config/paths.yaml` written by `smefit_setup_local`.
+`<new_smefit>/.config/smefit_paths.yaml` written by `smefit_setup_local`.
 Raises if the resolved directory does not exist.
 
 ### `external_chi2`
@@ -234,7 +234,7 @@ Each entry is the name of a fit, or a mapping
 
 Without ``path`` the fit is looked up in ``smefit_results/fits/`` and
 downloaded from the server if it is not there yet. ``path`` is resolved
-through ``.config/paths.yaml`` like any other path.
+through ``.config/smefit_paths.yaml`` like any other path.
 
 The name is how the fit is referred to everywhere downstream: it is the
 key of the per-fit plot settings, and the legend label when no ``label``
@@ -422,7 +422,7 @@ Parse `theory_path`, the directory holding `<dataset>.json` predictions.
 
 Same resolution rules as `data_path`: absolute, or the shareable
 prefix form (`smefit_database/theory`) resolved through
-`<new_smefit>/.config/paths.yaml`. Every dataset listed in the runcard
+`<new_smefit>/.config/smefit_paths.yaml`. Every dataset listed in the runcard
 needs a matching JSON here, with the requested `order` as a key.
 
 ### `ultranest_settings`

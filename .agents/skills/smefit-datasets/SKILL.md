@@ -9,7 +9,7 @@ All experimental data and theory predictions live in a separate repository:
 [LHCfitNikhef/smefit_database](https://github.com/LHCfitNikhef/smefit_database).
 Runcards reference a local clone of it through the shareable prefix form
 (`data_path: smefit_database/commondata`, `theory_path: smefit_database/theory`),
-resolved via the machine-specific `.config/paths.yaml` that the interactive
+resolved via the machine-specific `.config/smefit_paths.yaml` that the interactive
 `smefit_setup_local` command creates (it also offers to clone the database).
 Layout and file schemas: `references/database-layout.md`.
 
@@ -25,7 +25,7 @@ python /abs/path/to/skills/smefit-datasets/scripts/smefit_db.py <subcommand> [--
 
 | Subcommand | Purpose |
 |---|---|
-| `locate` | Find the local clone (via `.config/paths.yaml` first); prints the `data_path`/`theory_path` values to use in runcards |
+| `locate` | Find the local clone (via `.config/smefit_paths.yaml` first); prints the `data_path`/`theory_path` values to use in runcards |
 | `search KEYWORD` | Datasets matching a keyword (name or experiment group), with allowed orders |
 | `info DATASET` | Metadata (description, arxiv, num_data) + operators entering the predictions |
 | `operators [PATTERN]` | Implemented Wilson coefficients with their WCxf Warsaw-basis definitions |
@@ -38,11 +38,11 @@ no network).
 ## Workflow
 
 1. Run `smefit_db.py locate`. If it finds a clone, use the printed runcard
-   values (prefix form when `.config/paths.yaml` is configured, absolute
+   values (prefix form when `.config/smefit_paths.yaml` is configured, absolute
    otherwise).
 2. If it exits with code 3 (or suggests it), **ask the user** whether to run
    `smefit_setup_local` — smefit's interactive setup that records the paths in
-   `.config/paths.yaml` and offers to clone the database (~large repo). Do not
+   `.config/smefit_paths.yaml` and offers to clone the database (~large repo). Do not
    run it or clone without confirmation.
 3. Use `search`/`info` to pick datasets. A dataset's `order` in a runcard must
    be one of its `allowed_orders`; `info` also shows which Wilson coefficients

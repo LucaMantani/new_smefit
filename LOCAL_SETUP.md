@@ -6,7 +6,7 @@ After installing the package, run the interactive setup command once to configur
 smefit_setup_local
 ```
 
-This creates `.config/paths.yaml` in the repository root with the three standard directories. The file is machine-specific and listed in `.gitignore` — it is never committed.
+This creates `.config/smefit_paths.yaml` in the repository root with the three standard directories. The file is machine-specific and listed in `.gitignore` — it is never committed.
 
 ## What the setup does
 
@@ -25,7 +25,7 @@ This creates `.config/paths.yaml` in the repository root with the three standard
 
 ## The config file
 
-`.config/paths.yaml` is plain YAML and can be edited directly in VSCode at any time:
+`.config/smefit_paths.yaml` is plain YAML and can be edited directly in VSCode at any time:
 
 ```yaml
 new_smefit: /path/to/new_smefit
@@ -44,7 +44,7 @@ Re-run `smefit_setup_local` at any time to update the standard paths interactive
 
 ## Using paths in runcards
 
-Any key in `.config/paths.yaml` can be used as a path prefix in runcard YAML files:
+Any key in `.config/smefit_paths.yaml` can be used as a path prefix in runcard YAML files:
 
 ```yaml
 data_path: smefit_database/commondata
@@ -111,7 +111,7 @@ external_chi2:
     rg_matrix: smefit_results/fits/my_fit/CMS_DYMee_13TeV #(needs to be saved there manually)
 ```
 
-In all cases the `smefit_results/` prefix is resolved automatically against the path configured in `.config/paths.yaml`.
+In all cases the `smefit_results/` prefix is resolved automatically against the path configured in `.config/smefit_paths.yaml`.
 
 A Bayesian update (`bayesian_update:`) reuses the previous fit's own `rge_matrix.pkl` automatically when it rebuilds that fit's likelihood. External likelihoods are rebuilt exactly as the previous runcard configured them.
 

@@ -74,7 +74,7 @@ def test_minimal_runcard_is_valid(tmp_path):
 
 
 def test_absolute_paths_do_not_warn_about_missing_paths_config(tmp_path):
-    """Regression guard: the .config/paths.yaml hint is only for runcards whose
+    """Regression guard: the .config/smefit_paths.yaml hint is only for runcards whose
     paths actually need it — on a machine without one (e.g. CI) a runcard using
     absolute paths must still be warning-free."""
     code, out = validate(tmp_path)
@@ -323,10 +323,10 @@ def test_operator_cross_check_skipped_with_rge(tmp_path):
 
 def _validate_rg_matrix(tmp_path, rg_matrix):
     """Validate with `rge.rg_matrix` set, from a work dir whose
-    .config/paths.yaml points smefit_results at tmp_path/results."""
+    .config/smefit_paths.yaml points smefit_results at tmp_path/results."""
     results = tmp_path / "results"
     (tmp_path / ".config").mkdir(exist_ok=True)
-    (tmp_path / ".config" / "paths.yaml").write_text(
+    (tmp_path / ".config" / "smefit_paths.yaml").write_text(
         yaml.safe_dump({"smefit_results": str(results)})
     )
     runcard = write_runcard(
@@ -855,7 +855,7 @@ def database_configured():
 # clone must fail these tests rather than skip them silently.
 requires_database = pytest.mark.skipif(
     not database_configured() and not os.environ.get("CI"),
-    reason="no smefit_database clone configured in .config/paths.yaml",
+    reason="no smefit_database clone configured in .config/smefit_paths.yaml",
 )
 
 

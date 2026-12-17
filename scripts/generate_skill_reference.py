@@ -763,7 +763,7 @@ def render_templates():
     """Copy template_runcards/*.yaml verbatim (plus banner).
 
     Templates already carry shareable prefix paths (smefit_database/commondata,
-    new_smefit/external_chi2/...) resolved via .config/paths.yaml at run time,
+    new_smefit/external_chi2/...) resolved via .config/smefit_paths.yaml at run time,
     so no rewriting is needed.
     """
     out = {}

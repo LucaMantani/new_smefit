@@ -193,6 +193,15 @@ def _remote_path(resource_type: str, resource_name: str) -> str:
     return f"{_REMOTE_DIRS[resource_type]}/{resource_name}.tar.gz"
 
 
+def _check_archivable_name(resource_type: str, resource_name: str) -> None:
+    """Refuse a fit or report name containing ``/``; misc names are paths."""
+    if resource_type in _ARCHIVABLE_TYPES and "/" in resource_name:
+        raise ServerError(
+            f"Invalid {resource_type} name '{resource_name}': "
+            "fit and report names cannot contain '/'."
+        )
+
+
 def _compress(
     source: pathlib.Path,
     archive_path: pathlib.Path,
@@ -454,6 +463,8 @@ def rename(
         )
     if new_name is None and comment is None:
         raise ServerError("Provide a new name, a --comment, or both.")
+    if new_name is not None:
+        _check_archivable_name(resource_type, new_name)
     client = _get_client(server, need_write=True)
     if new_name is not None and new_name != old_name:
         old_remote = _remote_path(resource_type, old_name)
@@ -798,6 +809,7 @@ class Uploader:
             local_path = pathlib.Path.cwd() / resource_name
             resource_name = pathlib.Path(resource_name).name
         local_path = pathlib.Path(local_path)
+        _check_archivable_name(resource_type, resource_name)
 
         if not local_path.exists():
             raise ServerError(f"Local path does not exist: {local_path}")

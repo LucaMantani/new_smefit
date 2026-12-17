@@ -971,6 +971,16 @@ class TestUploader:
         assert remote.check("fits/fit_a.tar.gz")
         assert "fit_a" in server_utils._read_registry(remote)["fits"]
 
+    @pytest.mark.parametrize("resource_type", ["fit", "report"])
+    def test_upload_refuses_nested_name(
+        self, remote: FakeWebDAV, work: pathlib.Path, resource_type: str
+    ) -> None:
+        source = make_fit(work) if resource_type == "fit" else make_report(work)
+        with pytest.raises(ServerError, match="cannot contain '/'"):
+            Uploader().upload(resource_type, "proj/name", source)
+        assert not remote.check(f"{resource_type}s/proj")
+        assert not server_utils._read_registry(remote)[f"{resource_type}s"]
+
     def test_upload_existing_requires_force(
         self, remote: FakeWebDAV, work: pathlib.Path
     ) -> None:
@@ -1276,6 +1286,17 @@ class TestRename:
         assert not (work / "dest" / "old").exists()
         for rel in ("fit_results.json", "rge/rge_matrix.pkl", "input/runcard.yaml"):
             assert (dest / rel).read_bytes() == (fit / rel).read_bytes()
+
+    @pytest.mark.parametrize("resource_type", ["fit", "report"])
+    def test_rename_refuses_nested_name(
+        self, remote: FakeWebDAV, work: pathlib.Path, resource_type: str
+    ) -> None:
+        source = make_fit(work) if resource_type == "fit" else make_report(work)
+        Uploader().upload(resource_type, "old", source)
+        with pytest.raises(ServerError, match="cannot contain '/'"):
+            server_utils.rename(resource_type, "old", "proj/new")
+        assert remote.check(f"{resource_type}s/old.tar.gz")
+        assert set(server_utils._read_registry(remote)[f"{resource_type}s"]) == {"old"}
 
     def test_rename_with_comment(self, remote: FakeWebDAV, work: pathlib.Path) -> None:
         Uploader().upload("report", "old", make_report(work))

@@ -80,6 +80,11 @@ _COMMANDS = [
     ("smefit_manage_project", "Manage the project list: add / rename / remove / list."),
     ("view_report", "Download (if needed) and open a report in the browser."),
     (
+        "smefit_report_website",
+        "Build a static website of the server's reports, to share them as links.\n"
+        "Use --fingerprint to print the registry hash only.",
+    ),
+    (
         "smefit_server",
         "Server management: setup credentials, check storage, sync registry.",
     ),

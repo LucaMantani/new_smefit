@@ -74,8 +74,8 @@ CONFIG_PATH = pathlib.Path.home() / ".config" / "smefit" / "server.yaml"
 # Read-only credentials for the public server — safe to bundle since they grant read access only.
 _BUNDLED_PUBLIC_SERVER = {
     "webdav_hostname": "https://surfdrive.surf.nl/public.php/webdav/",
-    "webdav_login": "widktYypyLy9b8K",
-    "webdav_password": "Cgt6fePMgK",
+    "webdav_login": "qC9REqbfMaeTwS7",
+    "webdav_password": "VHH4Po-XLE3P2MTKW*YC",
 }
 
 
@@ -274,12 +274,16 @@ def _empty_registry() -> dict:
     return {"fits": {}, "reports": {}, "projects": []}
 
 
-def _read_registry(client: Any) -> dict:
+def _read_registry(client: Any, required: bool = False) -> dict:
     """Download and parse the registry; return an empty registry if absent.
+
+    With *required*, an absent registry raises ServerError instead.
 
     Migrates the old flat format {name: meta} to {"fits": {name: meta}, "reports": {}}.
     """
     if not client.check(REGISTRY_PATH):
+        if required:
+            raise ServerError(f"{REGISTRY_PATH} not found on the server.")
         return _empty_registry()
     with tempfile.TemporaryDirectory(prefix="smefit_registry_") as tmpdir:
         tmp = pathlib.Path(tmpdir) / "registry.json"

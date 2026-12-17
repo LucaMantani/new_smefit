@@ -206,6 +206,61 @@ view_report my_report --server private
 
 ---
 
+## Share reports as links
+
+The reports on both servers are mirrored to websites, so you can share a link
+instead of asking people to download the report:
+
+| Server | Index of all reports | Access |
+|---|---|---|
+| public | <https://smefit-reports.pages.dev> | anyone with the link |
+| private | <https://smefit-reports-private.pages.dev> | shared username and password |
+
+One report is at `<address>/<report_name>/`, e.g.
+`https://smefit-reports.pages.dev/my_report/`. The private site's username and
+password are handed out with the private server credentials; the browser asks
+for them once and remembers them until it is closed.
+
+The sites are rebuilt from the servers by GitHub Actions workflows in the
+private `ElieHammou/smefit_report_websites` repository, and hosted on
+Cloudflare Pages. Each runs every hour and skips the rebuild when nothing
+changed, so a new upload appears within the hour. To publish one right away,
+start the site's workflow by hand (this needs access to that repository):
+
+```bash
+gh workflow run deploy-public.yml -R ElieHammou/smefit_report_websites
+gh workflow run deploy-private.yml -R ElieHammou/smefit_report_websites
+```
+
+or use **Actions → Deploy public reports / Deploy private reports → Run
+workflow** on GitHub. The site updates when the run finishes, a few minutes at
+most.
+
+### Building the site yourself
+
+`smefit_report_website` is what the workflow runs. Use it to preview the site
+locally:
+
+```bash
+# Build the site from the public server into ./site (must be empty or absent)
+smefit_report_website --out site --server public
+
+# Browse it at http://localhost:8000 (Ctrl+C to stop)
+python -m http.server -d site
+
+# Print only the fingerprint of the server's report registry
+smefit_report_website --fingerprint --server public
+```
+
+Each report keeps only what a browser needs (html, css, js, images, csv and
+pdf). The index page lists every report in the registry, newest first, with
+its date, uploader, project and comment. A report that cannot be published
+(missing archive, no `index.html`, unsafe archive contents, or a reserved name:
+`index.html`, `404.html`, `robots.txt`, `registry.sha256` or anything starting
+with `_`) is listed as unavailable instead of failing the build.
+
+---
+
 ## misc/ — free-form storage (team members only)
 
 The `misc/` folder has no assumed structure. Files can be stored at any path inside it.

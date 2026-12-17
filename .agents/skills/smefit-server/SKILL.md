@@ -15,6 +15,8 @@ description: Use this skill when working on the SMEFiT server infrastructure —
 - `smefit/scripts/smefit_ls.py` — displays registry via `_fit_rows` / `_report_rows`
 - `smefit/scripts/smefit_server.py` — server admin: credentials setup, storage check, sync registry, tutorial
 - `smefit/scripts/smefit_manage_project.py` — project list CRUD via `add_project` / `rename_project` / `remove_project`
+- `smefit/report_site.py` — builds the static report website (`build_site`, `registry_fingerprint`); see "Report website" below
+- `smefit/scripts/smefit_report_website.py` — CLI for `report_site.py`
 - `SERVER.md` — user-facing documentation
 
 ## CLI commands (entry points in `pyproject.toml`)
@@ -34,6 +36,7 @@ description: Use this skill when working on the SMEFiT server infrastructure —
 | `smefit_sync_registry` | Rebuild `registry.json` from scratch (preserving `projects`) |
 | `smefit_mkdir` | Create a directory under `misc/` |
 | `view_report` | Download + open a report in the browser |
+| `smefit_report_website` | Build the static report website (`--out SITE_DIR`), or print the registry fingerprint (`--fingerprint`) |
 
 ## Remote layout
 
@@ -124,6 +127,56 @@ Key is `"<resource_type>/<resource_name>"`. `_read_bin_registry` / `_write_bin_r
 9. **One name per user**: `uploaded_by` / `deleted_by` always come from `user_name()` — the top-level `name` of `~/.config/smefit/server.yaml` (a legacy per-profile `name` is still read as a fallback), else `server_utils.ANONYMOUS` — on either server and for `smefit_upload --local`. Never guess a name (e.g. `getpass.getuser()`) or read one off a profile yourself; setup writes no `name` rather than `"anonymous"`.
 10. **One setup implementation**: `smefit_setup_server.py` owns it (`add_arguments` / `run`); `smefit_server setup` calls the same two functions.
 11. **Same option, same name, same letter in every script**: `-s/--server`, `-p/--project`, `-l/--local`, `-c/--comment` (comment text; `-c/--comments` in `smefit_ls`), `-f/--force`, `-v/--view`, plus `smefit_ls`'s `-u/--user`, `-g/--grep`, `-n/--last`, `-t/--type`. A comment is always `--comment`, never `--message`. `SHORT_OPTIONS` in `tests/test_server_scripts.py` is the reference and the test enforces it on every script (the setup script takes no short options); a new option with a short form is added there first.
+
+## Report website
+
+`smefit/report_site.py` mirrors one server's reports into a static folder that
+any static host can serve: `<name>/` per report, an `index.html` listing the
+registry, `registry.sha256` (`fingerprint` of the registry's `reports`
+section), `404.html` (served for unknown addresses) and `robots.txt`. Both servers' sites are deployed to Cloudflare Pages
+by the workflows in the private repo `ElieHammou/smefit_report_websites`
+(`deploy-public.yml` → <https://smefit-reports.pages.dev>, `deploy-private.yml`
+→ <https://smefit-reports-private.pages.dev>, behind a shared password checked
+by a Pages Function in that repo). Each installs smefit with `--no-deps` and
+runs `smefit_report_website`; access control is the deploy's business, not
+`report_site.py`'s.
+
+- **Deployment stays outside this repo.** new_smefit is public: a private site
+  deployed from here would leak report names in the Actions logs and need the
+  private tokens as secrets. new_smefit's own GitHub Pages stays free for
+  the docs.
+- **No reportengine or JAX.** `report_site.py` imports only `server_utils`, and
+  `smefit_report_website.py` uses plain logging, not `reportengine.colors` like
+  the other scripts. `test_runs_without_reportengine_or_jax` enforces it, since
+  the deploy job has neither installed.
+- **Read-only.** It only reads, through `_get_client(server, need_write=False)`:
+  the same server choice as every other command.
+- **Tarballs are untrusted.** Extraction validates the whole archive first and
+  accepts only plain files and directories under a single top-level folder.
+  Links, absolute paths, `..`, files outside that folder and several top-level
+  folders reject the report. A rejected, corrupt or missing report is listed as
+  unavailable; the build goes on.
+- **The top-level folder's name is not checked.** It is the name the report was
+  uploaded under, and `rename` (`smefit_mv`) moves the tarball without
+  repacking it, so it can differ from the report's current name. The folder is
+  stripped and the report published as `<current name>/`.
+- **Reserved names.** A report named like one of the site's own files
+  (`RESERVED_NAMES`) or starting with `_` (special to Cloudflare Pages, e.g.
+  `_worker.js`) is listed as unavailable. A new top-level site file goes in
+  `RESERVED_NAMES`.
+- **A missing `registry.json` fails the build**, unlike elsewhere: it is briefly
+  absent while `_write_registry` replaces it, and must not empty the site.
+- **A failed download fails the build.** It is deliberately not caught per
+  report, so a server outage cannot deploy a site of "unavailable" reports.
+- **What is kept**: `KEPT_SUFFIXES` (html, css, js, images, csv, pdf). Reports
+  link every figure to its PDF, so PDFs stay.
+- **It depends on the upload layout**: `_remote_path("report", name)`, a
+  tarball with one top-level folder (`_compress(..., arcname=resource_name)`)
+  and `_RESOURCE_MARKERS["report"]`. Change any of them and `test_report_site.py`
+  should fail.
+
+Tests: `tests/test_report_site.py`, on the shared `FakeWebDAV`
+(`tests/fake_webdav.py`, fixtures in `tests/conftest.py`).
 
 ## How to add a new metadata field
 

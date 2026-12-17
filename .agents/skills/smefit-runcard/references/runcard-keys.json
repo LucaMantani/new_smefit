@@ -21,6 +21,7 @@
   ],
   "derived_keys": [
     "chi2",
+    "coefficient_class",
     "data",
     "data_groups",
     "datasets_chi2",
@@ -64,6 +65,7 @@
     "plot_posterior_correlations",
     "plot_posterior_histograms",
     "plot_posterior_histograms_comparison",
+    "plot_spider",
     "report"
   ],
   "path_prefixes": [
@@ -109,6 +111,12 @@
     "shared_bins",
     "show_baseline_chi2",
     "show_best_fit",
+    "spider_baseline",
+    "spider_log",
+    "spider_radial_lines",
+    "spider_rmax",
+    "spider_rmin",
+    "spider_title",
     "tol",
     "value_fmt",
     "x_log",
@@ -198,6 +206,10 @@
       "known_keys": [
         "n_points"
       ]
+    },
+    "coefficient_classes": {
+      "defaults": {},
+      "known_keys": null
     },
     "coefficients": {
       "defaults": {},
@@ -364,6 +376,7 @@
     "bounds_levels",
     "chi2_scan_settings",
     "cmap",
+    "coefficient_classes",
     "coefficients",
     "colorbar",
     "compile_pdf",
@@ -399,6 +412,12 @@
     "shared_bins",
     "show_baseline_chi2",
     "show_best_fit",
+    "spider_baseline",
+    "spider_log",
+    "spider_radial_lines",
+    "spider_rmax",
+    "spider_rmin",
+    "spider_title",
     "template_text",
     "theory_path",
     "tol",

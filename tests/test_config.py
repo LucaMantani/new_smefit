@@ -1196,6 +1196,52 @@ def test_report_routines_require_latex_label(consumer):
 
 
 # ---------------------------------------------------------------------------
+# parse_coefficient_classes / produce_coefficient_class
+# ---------------------------------------------------------------------------
+
+
+def test_parse_coefficient_classes_returns_the_classes(cfg):
+    classes = {"Top": ["OtG", "OtW"], "Higgs": "OpG"}
+    assert cfg.parse_coefficient_classes(classes) == {
+        "Top": ["OtG", "OtW"],
+        "Higgs": ["OpG"],  # a bare name is a one-element class
+    }
+
+
+def test_parse_coefficient_classes_rejects_a_non_mapping(cfg):
+    with pytest.raises(ConfigError, match="must be a mapping"):
+        cfg.parse_coefficient_classes(["OtG"])
+
+
+def test_parse_coefficient_classes_rejects_a_class_without_a_list(cfg):
+    with pytest.raises(ConfigError, match="Class 'Top' must list its coefficients"):
+        cfg.parse_coefficient_classes({"Top": {"OtG": 1}})
+
+
+def test_parse_coefficient_classes_rejects_a_coefficient_in_two_classes(cfg):
+    with pytest.raises(ConfigError, match="'OtG' is moved into two classes"):
+        cfg.parse_coefficient_classes({"Top": ["OtG"], "Glue": ["OtG"]})
+
+
+def test_produce_coefficient_class_resolves_with_no_runcard_key(cfg):
+    assert cfg.produce_coefficient_class()("OtG") == "2FB"
+
+
+def test_produce_coefficient_class_amends_the_built_in_classes(cfg):
+    coefficient_class = cfg.produce_coefficient_class(
+        coefficient_classes={"4H": ["O81qq"]}
+    )
+    assert coefficient_class("O81qq") == "4H"
+    assert coefficient_class("O11qq") == "2L2H"
+
+
+def test_plot_spider_requires_coefficient_class():
+    """As for latex_label: only the runcard key may be absent."""
+    param = inspect.signature(figures.plot_spider).parameters["coefficient_class"]
+    assert param.default is inspect.Parameter.empty
+
+
+# ---------------------------------------------------------------------------
 # produce_data_groups
 # ---------------------------------------------------------------------------
 

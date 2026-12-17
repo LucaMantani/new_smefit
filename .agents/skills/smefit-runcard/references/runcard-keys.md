@@ -145,6 +145,24 @@ Recognized sub-keys (unknown sub-keys only produce a warning):
 
 - `n_points` — default: `50`
 
+### `coefficient_classes`
+
+Parse the optional exceptions to the built-in coefficient classes.
+
+.. code-block:: yaml
+
+    coefficient_classes:
+      4H: [O81qq]            # moved out of 2L2H, its built-in class
+      Top: [OtG, OtW, OtZ]   # a class of the report's own
+
+Per class, the coefficients moved into it, on top of the built-in
+classes (:data:`smefit.coefficient_classes.default_coefficient_classes`):
+a class name means the built-in class of that name, and a new name a
+new class, drawn after the built-in ones. A coefficient moved into two
+classes is refused; a class named twice already is, by the runcard
+loader. Reports read the result through
+:meth:`produce_coefficient_class`.
+
 ### `coefficients`
 
 Parse the `coefficients:` mapping into a CoefficientGroup.
@@ -464,6 +482,7 @@ reportengine builds these nodes on demand; they are listed so you can trace
 which runcard keys each action ultimately needs.
 
 - `chi2`(ext_chi2_func, eft_model, data, fit_covmat, coefficients) — Produce the chi2 function, optionally combining with external chi2s.
+- `coefficient_class`(coefficient_classes) — The classification report figures use to group coefficients: the
 - `data`(datasets, data_path, scale_masks) — Produce data group object, cut to ``scale_masks``.
 - `data_groups`(datasets, external_chi2) — Build data_groups from inline group: keys on datasets and external chi2s.
 - `datasets_chi2`(ext_chi2_func, eft_model, data, fit_covmat) — Produce a list of per-dataset chi2 objects.

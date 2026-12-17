@@ -23,10 +23,11 @@ import scipy.stats
 from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection, PathCollection
 from matplotlib.contour import ContourSet
-from matplotlib.patches import Ellipse, Rectangle
+from matplotlib.patches import Ellipse, Rectangle, Wedge
 
 from smefit import credible_intervals
 from smefit import figures as figures_mod
+from smefit.coefficient_classes import make_coefficient_class
 from smefit.core import Coefficient, CoefficientGroup, DataGroup, TheoryGroup
 from smefit.figures import (
     _density_level,
@@ -48,6 +49,7 @@ from smefit.figures import (
     plot_posterior_correlations,
     plot_posterior_histograms,
     plot_posterior_histograms_comparison,
+    plot_spider,
 )
 from smefit.fisher import _fisher_in_pca_basis
 from smefit.fit_result import Fit, FitResult, FitResultGroup
@@ -1782,6 +1784,247 @@ def test_plot_mass_reach_graph_resolves(tmp_path):
             FuzzyTarget("plot_mass_reach_comparison", (), (), ()),
             FuzzyTarget("plot_mass_reach", ("fits",), (), ()),
         ],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
+
+
+# ---------------------------------------------------------------------------
+# plot_spider
+# ---------------------------------------------------------------------------
+
+
+# OpA, OpZZ and OpB are in no built-in class
+_NO_CLASSES = make_coefficient_class()
+
+
+def _spider_fits() -> list[Fit]:
+    """A baseline uniform on [0, 1] and a fit ten times narrower on OpA and
+    a hundred times on OpZZ, so the ratios are known by heart."""
+    grid = np.linspace(0.0, 1.0, 1001)
+    baseline = _bounds_fit(fit_name="base")
+    narrower = _bounds_fit(
+        samples={"OpA": list(grid / 10), "OpZZ": list(grid / 100)},
+        fit_name="new",
+        label="$\\mathrm{New}$",
+    )
+    return [baseline, narrower]
+
+
+def _polygon_radii(ax: matplotlib.axes.Axes) -> np.ndarray:
+    """The radii of the first fit's polygon, open (without the closing point)."""
+    return ax.get_lines()[0].get_ydata()[:-1]
+
+
+@pytest.mark.parametrize(
+    "pieces, expected",
+    [
+        ([(-0.25, 0.25)], 0.5),
+        ([(-2.0, -1.0), (1.0, 2.0)], 2.0),  # the gap between the pieces left out
+        ([], np.nan),
+        ([(1.0, 1.0)], np.nan),
+    ],
+)
+def test_region_width_sums_the_pieces(pieces, expected) -> None:
+    assert figures_mod._region_width(pieces) == pytest.approx(expected, nan_ok=True)
+
+
+def test_plot_spider_draws_the_width_ratio_to_the_baseline() -> None:
+    fig = _one_figure(
+        plot_spider,
+        _spider_fits(),
+        latex_label=_plain,
+        coefficient_class=_NO_CLASSES,
+        bounds_levels=95,
+    )
+
+    ax = fig.axes[0]
+    # the baseline is not drawn: one polygon, on a log radial scale
+    assert len(ax.get_lines()) == 1
+    assert 10 ** _polygon_radii(ax) == pytest.approx([0.1, 0.01], rel=1e-2)
+    # the centre a power of ten below half the smallest ratio, the edge at 1
+    assert ax.get_ylim() == pytest.approx((-3.0, 0.0))
+    labels = [t.get_text() for t in ax.texts]
+    assert {"OpA", "OpZZ"} <= set(labels)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["$\\mathrm{New}$"]
+
+
+def test_plot_spider_baseline_is_chosen_by_name() -> None:
+    fits = _spider_fits()
+    fig = _one_figure(
+        plot_spider,
+        fits,
+        latex_label=_plain,
+        coefficient_class=_NO_CLASSES,
+        bounds_levels=95,
+        spider_baseline="new",
+        spider_log=False,
+    )
+
+    ax = fig.axes[0]
+    assert _polygon_radii(ax) == pytest.approx([10.0, 100.0], rel=1e-2)
+    # a fit less constraining than the baseline pushes the outer circle out
+    assert ax.get_ylim()[1] == pytest.approx(105.0, rel=1e-2)
+
+
+def _spoke_labels(ax: matplotlib.axes.Axes) -> list[str]:
+    return [t.get_text() for t in ax.texts if t.get_text() in ("OpA", "OpZZ")]
+
+
+def test_plot_spider_orders_the_spokes_by_class_and_draws_one_arc_each() -> None:
+    fig = _one_figure(
+        plot_spider,
+        _spider_fits(),
+        latex_label=_plain,
+        coefficient_class=make_coefficient_class(
+            {"Second": ["OpZZ"], "Other": ["OpX"]}
+        ),
+        bounds_levels=95,
+    )
+
+    ax = fig.axes[0]
+    # the classified coefficient first, the unclassified one after it
+    assert _polygon_radii(ax) == pytest.approx([-2.0, -1.0], abs=1e-2)
+    assert _spoke_labels(ax) == ["OpZZ", "OpA"]
+    # one arc per class with a spoke: none for the unclassified, nor "Other"
+    assert sum(isinstance(p, Wedge) for p in ax.patches) == 1
+
+
+def test_plot_spider_yields_one_figure_per_level_and_interval_type() -> None:
+    suffixes = [
+        suffix
+        for _, suffix in plot_spider(
+            _spider_fits(),
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            bounds_levels=[68, 95],
+            interval_types=["eti", "hdi"],
+        )
+    ]
+    assert suffixes == ["68_eti", "95_eti", "68_hdi", "95_hdi"]
+
+
+def test_plot_spider_keeps_the_coefficients_every_fit_bounds() -> None:
+    grid = list(np.linspace(0.0, 1.0, 101))
+    fits = [*_spider_fits(), _bounds_fit(samples={"OpA": grid}, fit_name="only_a")]
+
+    fig = _one_figure(
+        plot_spider,
+        fits,
+        latex_label=_plain,
+        coefficient_class=_NO_CLASSES,
+        bounds_levels=95,
+    )
+
+    assert len(_polygon_radii(fig.axes[0])) == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"fits": "one"}, "at least two"),
+        ({"spider_baseline": "missing"}, "not among the fits"),
+        ({"spider_rmin": 2.0, "spider_rmax": 1.0}, "0 < spider_rmin < spider_rmax"),
+        ({"spider_rmin": 0.0}, "0 < spider_rmin < spider_rmax"),
+    ],
+)
+def test_plot_spider_rejects_bad_input(kwargs, match) -> None:
+    fits = _spider_fits()
+    if kwargs.pop("fits", None):
+        fits = fits[:1]
+    with pytest.raises(ValueError, match=match):
+        _one_figure(
+            plot_spider,
+            fits,
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            **kwargs,
+        )
+
+
+def test_plot_spider_rejects_fits_with_no_common_coefficient() -> None:
+    grid = list(np.linspace(0.0, 1.0, 101))
+    fits = [
+        _bounds_fit(samples={"OpA": grid}, fit_name="only_a"),
+        _bounds_fit(samples={"OpZZ": grid}, fit_name="only_zz"),
+    ]
+    with pytest.raises(ValueError, match="only_a, only_zz bound no coefficient"):
+        _one_figure(
+            plot_spider, fits, latex_label=_plain, coefficient_class=_NO_CLASSES
+        )
+
+
+def test_plot_spider_skips_a_coefficient_without_a_width_ratio(caplog) -> None:
+    """A posterior of zero width has no ratio: its spoke is left out, and said
+    to be, rather than breaking the polygon."""
+    grid = list(np.linspace(0.0, 1.0, 1001))
+    flat = _bounds_fit(
+        samples={"OpA": grid, "OpZZ": [0.5] * len(grid)}, fit_name="flat"
+    )
+    with caplog.at_level("INFO", logger=figures_mod.__name__):
+        fig = _one_figure(
+            plot_spider,
+            [_bounds_fit(fit_name="base"), flat],
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            bounds_levels=95,
+        )
+
+    assert _spoke_labels(fig.axes[0]) == ["OpA"]
+    assert "no width ratio for OpZZ at 95% (eti), skipping" in caplog.text
+
+
+def test_plot_spider_rejects_fits_without_any_width_ratio() -> None:
+    flat = _bounds_fit(samples={"OpA": [0.5] * 100}, fit_name="flat")
+    with pytest.raises(ValueError, match="no coefficient of base, flat has a width"):
+        _one_figure(
+            plot_spider,
+            [_bounds_fit(fit_name="base"), flat],
+            latex_label=_plain,
+            coefficient_class=_NO_CLASSES,
+            bounds_levels=95,
+        )
+
+
+def test_plot_spider_draws_the_title() -> None:
+    fig = _one_figure(
+        plot_spider,
+        _spider_fits(),
+        latex_label=_plain,
+        coefficient_class=_NO_CLASSES,
+        bounds_levels=95,
+        spider_title="My title",
+    )
+    assert fig.axes[0].get_title() == "My title"
+
+
+def test_plot_spider_graph_resolves(tmp_path):
+    """The template runcard resolves through reportengine, which checks the
+    annotations that calling the provider directly skips."""
+    import yaml
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    template = Path(__file__).parents[1] / "template_runcards/spider_plot.yaml"
+    runcard = yaml.safe_load(template.read_text())
+    template_text = runcard.pop("template_text")
+    assert "{@plot_spider@}" in template_text
+    for entry in runcard["fits"]:
+        folder = tmp_path / entry["name"]
+        _fit(samples={"OpD": _GAUSS, "OpWB": _GAUSS}).fit_results.write(folder)
+        (folder / "input").mkdir()
+        (folder / "input" / "runcard.yaml").write_text(
+            yaml.safe_dump({"actions_": ["run_analytic_fit"]})
+        )
+        entry["path"] = str(tmp_path)
+
+    config = smefitAPI.config_class(runcard, environment=smefitAPI.loadedenv)
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget("plot_spider", (), (), ())],
         perform_final=False,
     )
     builder.rootns.update(smefitAPI.loadedenv.ns_dump())

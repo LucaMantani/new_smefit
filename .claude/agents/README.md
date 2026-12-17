@@ -39,7 +39,7 @@ Claude Code plugin, as a sibling `agents/` directory. The same invariants that
    skill content must therefore carry `Glob` — and preferably `Skill` — in
    their allowlist.
 4. **No agent-owned user state** — machine-specific configuration belongs to
-   smefit itself (`.config/paths.yaml`); agents only read it, never write it.
+   smefit itself (`.config/smefit_paths.yaml`); agents only read it, never write it.
 
 ## Tools-allowlist convention
 

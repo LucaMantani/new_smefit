@@ -7,7 +7,7 @@
 # `external_chi2` entries are illustrative and must be replaced with ones
 # chosen for the analysis at hand — do not carry them over verbatim.
 # path to data and theory: prefixes are resolved via the machine-specific
-# .config/paths.yaml — run smefit_setup_local once to configure (absolute paths also work)
+# .config/smefit_paths.yaml — run smefit_setup_local once to configure (absolute paths also work)
 data_path: smefit_database/commondata
 theory_path: smefit_database/theory
 # Covmat settings

@@ -167,7 +167,7 @@ User-facing docs: `SERVER.md` (server usage, credentials, registry) and
 ## Runcard structure
 
 ```yaml
-data_path: smefit_database/commondata    # prefix resolved via .config/paths.yaml (smefit_setup_local)
+data_path: smefit_database/commondata    # prefix resolved via .config/smefit_paths.yaml (smefit_setup_local)
 theory_path: smefit_database/theory
 use_theory_covmat: False
 use_t0: False

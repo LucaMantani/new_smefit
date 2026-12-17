@@ -1,10 +1,17 @@
-"""Unit tests for smefit/paths.py — resolve_path."""
+"""Unit tests for smefit/paths.py — resolve_path and the user paths config."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
-from smefit.paths import resolve_path
+import smefit.paths as paths_mod
+from smefit.paths import load_user_paths, resolve_path
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _SMEFIT = "/Users/alice/smefit"
 _USER_PATHS = {
@@ -63,3 +70,49 @@ def test_resolve_trailing_slash_stripped_from_base():
             resolve_path("smefit_database/commondata")
             == f"{_SMEFIT}/smefit_database/commondata"
         )
+
+
+@pytest.fixture
+def config_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Point the current and legacy config names into tmp_path/.config."""
+    current = tmp_path / ".config" / "smefit_paths.yaml"
+    legacy = current.with_name("paths.yaml")
+    current.parent.mkdir()
+    monkeypatch.setattr(paths_mod, "USER_PATHS_CONFIG", current)
+    monkeypatch.setattr(paths_mod, "_LEGACY_PATHS_CONFIG", legacy)
+    return current, legacy
+
+
+def test_user_paths_config_named_after_package() -> None:
+    # In a non-editable install .config/ sits in site-packages, so the file
+    # name itself has to say it belongs to smefit.
+    assert paths_mod.USER_PATHS_CONFIG.name == "smefit_paths.yaml"
+    assert paths_mod._LEGACY_PATHS_CONFIG.parent == paths_mod.USER_PATHS_CONFIG.parent
+
+
+def test_load_user_paths_migrates_legacy_config(
+    config_files: tuple[Path, Path],
+) -> None:
+    current, legacy = config_files
+    legacy.write_text("smefit_database: /data/db\n")
+
+    assert load_user_paths() == {"smefit_database": "/data/db"}
+    assert current.read_text() == "smefit_database: /data/db\n"
+    assert not legacy.exists()
+
+
+def test_load_user_paths_prefers_current_over_legacy(
+    config_files: tuple[Path, Path],
+) -> None:
+    current, legacy = config_files
+    current.write_text("smefit_database: /new\n")
+    legacy.write_text("smefit_database: /old\n")
+
+    assert load_user_paths() == {"smefit_database": "/new"}
+    assert legacy.exists()
+
+
+def test_load_user_paths_without_config(config_files: tuple[Path, Path]) -> None:
+    current, legacy = config_files
+    assert load_user_paths() == {}
+    assert not current.exists() and not legacy.exists()

@@ -27,7 +27,7 @@ development repo: `conda activate new_smefit`). The run executes every entry in
 `actions_:`; reportengine resolves the dependency graph automatically.
 
 First-time machines need the local path setup once (`smefit_setup_local`,
-interactive — ask the user before running it): it writes `.config/paths.yaml`,
+interactive — ask the user before running it): it writes `.config/smefit_paths.yaml`,
 which resolves the prefix paths (`smefit_database/...`, `smefit_results/...`)
 used in shareable runcards. Fits/reports shared via the server live under the
 configured `smefit_results/` directory (`smefit_ls` to list, `smefit_get` to

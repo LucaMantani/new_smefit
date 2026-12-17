@@ -108,7 +108,7 @@ class smefitConfig(Config):
 
         Accepts an absolute path, or the shareable prefix form
         (`smefit_database/commondata`) resolved through the machine-specific
-        `<new_smefit>/.config/paths.yaml` written by `smefit_setup_local`.
+        `<new_smefit>/.config/smefit_paths.yaml` written by `smefit_setup_local`.
         Raises if the resolved directory does not exist.
         """
         resolved = pathlib.Path(resolve_path(str(data_path)))
@@ -123,7 +123,7 @@ class smefitConfig(Config):
 
         Same resolution rules as `data_path`: absolute, or the shareable
         prefix form (`smefit_database/theory`) resolved through
-        `<new_smefit>/.config/paths.yaml`. Every dataset listed in the runcard
+        `<new_smefit>/.config/smefit_paths.yaml`. Every dataset listed in the runcard
         needs a matching JSON here, with the requested `order` as a key.
         """
         resolved = pathlib.Path(resolve_path(str(theory_path)))
@@ -1075,7 +1075,7 @@ class smefitConfig(Config):
 
         Without ``path`` the fit is looked up in ``smefit_results/fits/`` and
         downloaded from the server if it is not there yet, exactly as for
-        ``fits``. ``path`` is resolved through ``.config/paths.yaml`` like any
+        ``fits``. ``path`` is resolved through ``.config/smefit_paths.yaml`` like any
         other path.
 
         Returns the entry with ``path`` replaced by the resolved directory of
@@ -1221,7 +1221,7 @@ class smefitConfig(Config):
 
         Without ``path`` the fit is looked up in ``smefit_results/fits/`` and
         downloaded from the server if it is not there yet. ``path`` is resolved
-        through ``.config/paths.yaml`` like any other path.
+        through ``.config/smefit_paths.yaml`` like any other path.
 
         The name is how the fit is referred to everywhere downstream: it is the
         key of the per-fit plot settings, and the legend label when no ``label``

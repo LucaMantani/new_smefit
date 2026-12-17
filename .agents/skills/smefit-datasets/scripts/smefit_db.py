@@ -4,7 +4,7 @@
 Prefers a local clone of https://github.com/LHCfitNikhef/smefit_database; falls
 back to fetching the small catalog files from GitHub when no clone is found.
 
-The clone location is read from smefit's machine-specific `.config/paths.yaml`
+The clone location is read from smefit's machine-specific `.config/smefit_paths.yaml`
 (key `smefit_database`, created by the interactive `smefit_setup_local` command),
 with fallbacks for unconfigured setups.
 
@@ -60,7 +60,7 @@ def is_database(path):
 
 
 def find_paths_config():
-    """Locate smefit's machine-specific .config/paths.yaml (see smefit_setup_local).
+    """Locate smefit's machine-specific .config/smefit_paths.yaml (see smefit_setup_local).
 
     Mirrored verbatim in ../../smefit-runcard/scripts/validate_runcard.py — each
     skill directory has to stand alone (see the skills README.md), so keep
@@ -68,21 +68,22 @@ def find_paths_config():
     """
     # 1. Walk up from cwd (covers running inside the repo or a work dir below it).
     for parent in [Path.cwd()] + list(Path.cwd().parents):
-        candidate = parent / ".config" / "paths.yaml"
+        candidate = parent / ".config" / "smefit_paths.yaml"
         if candidate.is_file():
             return candidate
     # 2. Script-relative repo root (.agents/skills/<skill>/scripts/ -> repo).
-    candidate = Path(__file__).resolve().parents[4] / ".config" / "paths.yaml"
+    candidate = Path(__file__).resolve().parents[4] / ".config" / "smefit_paths.yaml"
     if candidate.is_file():
         return candidate
     # 3. Ask an installed smefit where its config lives (smefit.paths only
-    #    imports pathlib+yaml, so this subprocess is cheap).
+    #    imports pathlib+yaml, so this subprocess is cheap). Loading it first
+    #    renames a config still under its legacy name, .config/paths.yaml.
     try:
         out = subprocess.run(
             [
                 sys.executable,
                 "-c",
-                "from smefit.paths import USER_PATHS_CONFIG; print(USER_PATHS_CONFIG)",
+                "import smefit.paths as p; p.load_user_paths(); print(p.USER_PATHS_CONFIG)",
             ],
             capture_output=True,
             text=True,
@@ -99,7 +100,7 @@ def find_paths_config():
 
 def find_database():
     """Return (path, how) for the first valid smefit_database clone found, else (None, None)."""
-    # Official mechanism: smefit_database key in .config/paths.yaml.
+    # Official mechanism: smefit_database key in .config/smefit_paths.yaml.
     config = find_paths_config()
     if config is not None:
         try:
@@ -176,7 +177,7 @@ def load_catalog(kind, db_path, offline):
 
 SETUP_HINT = (
     "Run smefit's interactive local setup (after confirming with the user) —\n"
-    "it records the path in .config/paths.yaml and offers to clone the database:\n"
+    "it records the path in .config/smefit_paths.yaml and offers to clone the database:\n"
     "    smefit_setup_local\n"
     f"Alternatively clone manually and re-run the setup:\n    git clone {REPO_URL}"
 )
@@ -202,9 +203,9 @@ def cmd_locate(args):
         print("No local smefit_database clone found.")
         print(SETUP_HINT)
         return 3
-    # Prefix form only works once paths.yaml is configured; otherwise recommend
+    # Prefix form only works once smefit_paths.yaml is configured; otherwise recommend
     # absolute paths (and suggest running the setup).
-    configured = "paths.yaml" in how
+    configured = "smefit_paths.yaml" in how
     if args.json:
         print(
             json.dumps(
@@ -232,9 +233,9 @@ def cmd_locate(args):
         print("Use the shareable prefix form in runcards:")
         print("  data_path: smefit_database/commondata")
         print("  theory_path: smefit_database/theory")
-        print(f"(resolved via .config/paths.yaml to {db})")
+        print(f"(resolved via .config/smefit_paths.yaml to {db})")
     else:
-        print("Runcard values (absolute — .config/paths.yaml is not set up):")
+        print("Runcard values (absolute — .config/smefit_paths.yaml is not set up):")
         print(f"  data_path: {db / 'commondata'}")
         print(f"  theory_path: {db / 'theory'}")
         print(
@@ -429,7 +430,9 @@ def cmd_ext(args):
 
 def cmd_clone(args):
     print("Preferred (after confirming with the user): run smefit's interactive")
-    print("setup — it configures .config/paths.yaml and offers the clone itself:")
+    print(
+        "setup — it configures .config/smefit_paths.yaml and offers the clone itself:"
+    )
     print("    smefit_setup_local")
     dest = args.dest or "smefit_database"
     print("Manual alternative (then re-run smefit_setup_local to record the path):")

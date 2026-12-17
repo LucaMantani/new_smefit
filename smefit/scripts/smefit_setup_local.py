@@ -3,7 +3,7 @@ Interactive setup for smefit path configuration.
 
     smefit_setup_local
 
-Creates or updates <new_smefit>/.config/paths.yaml with the three standard
+Creates or updates <new_smefit>/.config/smefit_paths.yaml with the three standard
 directory paths. For each key the inferred default is shown; press Enter to
 accept it or type a custom path.
 
@@ -106,7 +106,7 @@ def main():
             "\n"
             "# You can add custom path aliases below, but prefer the three standard\n"
             "# keys above whenever possible — extra keys make runcards harder to share,\n"
-            "# since collaborators need the same key defined in their own paths.yaml.\n"
+            "# since collaborators need the same key defined in their own smefit_paths.yaml.\n"
             "# Example:\n"
             "#   my_extra_database: /path/to/my_extra_database\n"
             "# Then in a runcard:\n"
@@ -119,5 +119,5 @@ def main():
         f"  {USER_PATHS_CONFIG}\n"
         f"\nNote: prefer the three standard keys whenever possible — extra aliases\n"
         f"make runcards harder to share, as collaborators need the same key\n"
-        f"defined in their own paths.yaml."
+        f"defined in their own smefit_paths.yaml."
     )

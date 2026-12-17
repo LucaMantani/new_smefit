@@ -29,7 +29,7 @@ jobs:
           DB="$GITHUB_WORKSPACE/../smefit_database"
           git clone --depth 1 https://github.com/LHCfitNikhef/smefit_database.git "$DB"
           mkdir -p .config
-          cat > .config/paths.yaml <<EOF
+          cat > .config/smefit_paths.yaml <<EOF
           new_smefit: $GITHUB_WORKSPACE
           smefit_database: $(cd "$DB" && pwd)
           smefit_results: $GITHUB_WORKSPACE/../smefit_results

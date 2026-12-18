@@ -30,6 +30,15 @@ fits:
 # The one fit whose datasets are written by `write_dataset_table` (see `actions_` below).
 fit: {name: ultranest_fit, path: '.'}
 
+# Operator pulls can be plotted for a saved one-at-a-time fit
+# or a fit with one free coefficient. A standalone runcard
+# for those fits looks like this:
+#   fits:
+#     - {name: my_individual_fit, path: '.'}
+#   actions_:
+#     - fits plot_coefficient_pulls
+# In a report on those fits, use {@plot_coefficient_pulls@} inside {@with fits@}.
+
 # Do not set datasets, coefficients, paths or covariance flags here: each fit
 # brings its own.
 

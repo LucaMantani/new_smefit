@@ -36,6 +36,7 @@ from smefit.figures import (
     plot_chi2_scan,
     plot_coefficient_bounds,
     plot_coefficient_bounds_comparison,
+    plot_coefficient_pulls,
     plot_data_theory_comparison,
     plot_fisher_diagonals_heatmap,
     plot_global_information_heatmap,
@@ -532,6 +533,76 @@ def test_plot_posterior_correlations_skips_a_coefficient_this_fit_lacks():
 
     ax = fig.axes[0]
     assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA"]
+
+
+@pytest.mark.parametrize("individual", [True, False])
+def test_plot_coefficient_pulls_from_saved_fit(
+    tmp_path, fixtures_data_path, fixtures_theory_path, individual
+):
+    """Resolve and run the report action for a fit saved without samples."""
+    import yaml
+    from reportengine import namespaces
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    names = ["OpA", "OpB"] if individual else ["OpA"]
+    action = "run_individual_ultranest_fits" if individual else "run_ultranest_fit"
+    runcard = {
+        "actions_": [action],
+        "datasets": [{"name": "TESTDATA", "order": "NLO"}],
+        "data_path": str(fixtures_data_path),
+        "theory_path": str(fixtures_theory_path),
+        "use_t0": False,
+        "use_theory_covmat": False,
+        "coefficients": {name: {"free": True} for name in names},
+    }
+    # At -9, OpA closes the entire TESTDATA residual and OpB closes half
+    # of it. A sampler's best saved point can still have a nonzero chi2.
+    chi2_zero = float(smefitAPI.chi2(**runcard)(jnp.zeros(len(names))))
+    best_chi2 = {"OpA": 0.0, "OpB": chi2_zero / 4}
+    results = [
+        FitResult([name], {name: -9.0}, -best_chi2[name] / 2, num_data=3)
+        for name in names
+    ]
+    folder = tmp_path / "my_fit"
+    (FitResultGroup(results) if individual else results[0]).write(folder)
+    (folder / "input").mkdir()
+    (folder / "input" / "runcard.yaml").write_text(yaml.safe_dump(runcard))
+
+    report = {
+        "fits": [{"name": folder.name, "path": str(tmp_path), "label": "My fit"}],
+        "params_to_plot": ["OpB", "OpOther", "OpA"],
+        "latex_labels": {name: "$c$" for name in names},
+    }
+    config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
+    target = "plot_coefficient_pulls"
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget(target, ("fits",), (), ())],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
+    builder.execute_sequential()
+
+    fig = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    ax = fig.axes[0]
+    assert ax.get_title() == "My fit"
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["$c$"] * len(names)
+    # Equal LaTeX labels must still occupy separate rows in requested order.
+    assert ax.yaxis_inverted()
+    bars = sorted(ax.containers[0], key=lambda bar: bar.get_y())
+    assert len({bar.get_y() for bar in bars}) == len(names)
+    assert [bar.get_width() for bar in bars] == pytest.approx(
+        [np.sqrt(chi2_zero - best_chi2[name]) for name in reversed(names)]
+    )
+
+
+def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested():
+    with pytest.raises(ValueError, match="one-parameter fits"):
+        plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA")
 
 
 # ---------------------------------------------------------------------------

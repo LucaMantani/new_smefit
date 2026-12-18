@@ -54,7 +54,12 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
-from smefit.credible_intervals import _INTERVAL_TYPES, Bounds
+from smefit.credible_intervals import (
+    _INTERVAL_TYPES,
+    Bounds,
+    credible_pull,
+    pull_is_defined,
+)
 from smefit.input_manifest import InputManifest
 from smefit.pca import PCA
 from smefit.plot_utils import select_params
@@ -977,6 +982,72 @@ class Fit:
                     f"({float(at_zero):g})."
                 )
             pulls[name] = float(np.sqrt(max(0.0, gain)))
+        return pulls
+
+    def marginal_pulls(
+        self,
+        interval_type: str = "eti",
+        params: Sequence[str] | str | None = None,
+    ) -> Dict[str, Optional[Tuple[float, bool]]]:
+        """How far zero lies in the marginal posterior of each coefficient.
+
+        Each pull is read off the coefficient's 1D posterior, every other
+        coefficient integrated out, by
+        :func:`smefit.credible_intervals.credible_pull`: the Gaussian standard
+        deviations at whose level the edge of the credible region of type
+        ``interval_type`` reaches zero. It needs only the stored samples, so it
+        applies to any fit that kept them, a Bayesian update included, and it
+        agrees with the regions :meth:`confidence_bounds` gives.
+
+        A coefficient whose prior stops at zero has no ETI pull: zero is the
+        lowest value its posterior can take, outside every equal-tailed
+        interval whatever the posterior
+        (:func:`smefit.credible_intervals.pull_is_defined`). Its HDI pull is
+        zero when the posterior is largest at zero.
+
+        Parameters
+        ----------
+        interval_type : str, optional
+            ``"eti"`` (the default) or ``"hdi"``, as for
+            :meth:`confidence_bounds`.
+        params : list of str or str, optional
+            These coefficients, in this order, as ``params_to_plot`` selects
+            them. Every coefficient with samples by default.
+
+        Returns
+        -------
+        dict of str to (float, bool) or None
+            Per coefficient, the pull and whether it is only a lower bound:
+            zero lies beyond what the samples resolve. None for a coefficient
+            that has no pull of this type.
+        """
+        if not self.fit_results.samples:
+            raise ValueError(
+                f"The fit '{self.fit_name}' stored no posterior samples, so it "
+                "has no marginal pulls."
+            )
+        names = select_params(self.bounded_parameters, params, context=self.fit_name)
+        prior_bounds = _prior_bounds(self.fit_results)
+        samples = self.fit_results.samples
+        pulls: Dict[str, Optional[Tuple[float, bool]]] = {}
+        for name in names:
+            bounds = prior_bounds.get(name)
+            if pull_is_defined(interval_type, bounds):
+                values = np.asarray(samples[name], dtype=float)
+                pulls[name] = credible_pull(values, interval_type, bounds)
+            else:
+                pulls[name] = None
+        refused = [name for name, pull in pulls.items() if pull is None]
+        if refused:
+            log.warning(
+                "No %s pull in fit '%s' for %s: the prior stops at zero, so "
+                "zero is outside every %s interval whatever the posterior. "
+                "Their hdi pulls are defined.",
+                interval_type,
+                self.fit_name,
+                ", ".join(refused),
+                interval_type,
+            )
         return pulls
 
     @cached_property

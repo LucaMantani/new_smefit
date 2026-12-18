@@ -104,7 +104,11 @@ def fisher_diagonals_normalised(
     Returns
     -------
     pd.DataFrame
-        Index = coeff_names, columns = source_names. Rows sum to 1.
+        Index = coeff_names, columns = source_names. Rows sum to 1. An entry
+        is negative, and another in its row above 1, when that source's chi2
+        curves downward along the coefficient at the evaluation point: see the
+        module docstring of :mod:`smefit.fisher`. Unlike the global
+        information table, no warning is logged.
     """
     fim = aggregate_fisher_information_matrices
     coeff_names = next(iter(fim.values())).index.tolist()
@@ -142,7 +146,8 @@ def global_information_table(
     -------
     pd.DataFrame
         Index = coefficient labels, columns = source labels. Fractions,
-        like :func:`fisher_diagonals_normalised`; rows sum to 1.
+        like :func:`fisher_diagonals_normalised`; rows sum to 1, and an entry
+        can be negative for the same reason.
     """
     gim = global_information_matrix
     gim = gim.loc[

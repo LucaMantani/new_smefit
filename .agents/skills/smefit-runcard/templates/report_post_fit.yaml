@@ -51,8 +51,8 @@ fit: {name: ultranest_fit, path: '.'}
 
 # Coefficients to show, in this order (default: all of them). The sections in the
 # PCA basis show PC1, PC2, ... instead, and stop the run if none of them is named,
-# so list both kinds: [OpD, OpWB, O8qt, PC1, PC2]. The contours need at least two.
-#   params_to_plot: [OpD, OpWB, O8qt, PC1, PC2]
+# so list both kinds: [OpD, OpWB, Oeu, PC1, PC2]. The contours need at least two.
+#   params_to_plot: [OpD, OpWB, Oeu, PC1, PC2]
 
 # Bounds, mass reach and contours
 bounds_levels: [68, 95]      # confidence levels, in percent (default: 68 and 95)
@@ -264,6 +264,11 @@ template_text: |
     Which source constrains each coefficient when all the others are held fixed.
     The table and the heatmap below show the same numbers in two ways.
 
+    A share can be negative, with another one above 1 in its row: that source's
+    $\chi^2$ curves downward along the coefficient at the best fit. This needs
+    predictions that are not linear in the coefficients: quadratic EFT terms, or
+    an `expr` such as `y**2`.
+
     #### Table
 
     Exact values, each row adds up to 1. Also saved as a CSV file.
@@ -273,7 +278,8 @@ template_text: |
     #### Heatmap
 
     For easier visualisation, in percentages rounded to one decimal.
-    Darker means a larger share. A black cell means a share of zero.
+    Darker means a larger share. A black cell means a share of zero, and a
+    negative share has the lightest colour.
 
     {@plot_fisher_diagonals_heatmap@}
 
@@ -282,6 +288,7 @@ template_text: |
     The same question when all the coefficients are fitted together. A source
     also gets credit here for separating two coefficients that the others cannot
     tell apart. Again, the table and the heatmap show the same numbers in two ways.
+    Shares can be negative here too, for the same reason.
 
     #### Table
 

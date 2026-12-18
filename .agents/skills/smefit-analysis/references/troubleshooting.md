@@ -39,10 +39,13 @@ of the actual exceptions raised by the code.
   with the smefit-runcard skill's `validate_runcard.py`.
 - **Posterior equals prior** for a coefficient: the selected datasets are not
   sensitive to it (`smefit_db.py info <dataset>` shows which operators enter).
-- **`Global information matrix: N negative share(s)` warning**: not a bug. A
-  source whose chi2 has negative curvature at the evaluation point (quadratic
-  corrections, or a best fit away from the SM) takes a negative share, and
-  another in that row goes above 100%. See the smefit-analysis skill.
+- **Negative shares in the Fisher or global information table** (the latter
+  also logs `Global information matrix: N negative share(s)`): not a bug. A
+  source whose chi2 curves downward at the evaluation point takes a negative
+  share, and another in that row goes above 100%. It needs predictions that
+  are non-linear in the free parameters: quadratic corrections, or a
+  non-linear `expr` such as `y**2`. See "Negative shares" in the
+  smefit-analysis skill.
 - **chi2/dof ≫ 1**: dataset tension or covariance misconfiguration — typical
   culprits are `use_t0: False` with multiplicative systematics, or missing
   `use_theory_covmat: True`.

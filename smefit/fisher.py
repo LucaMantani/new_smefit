@@ -1,7 +1,66 @@
 """
 smefit.fisher.py
 
-This module contains functions for computing Fisher information matrices.
+Fisher information matrices of each source (dataset, data group or external
+likelihood) and of the full likelihood, and the global information matrix
+built from them.
+
+What is computed
+----------------
+Every matrix here is half the Hessian of a chi2 with respect to the free
+parameters of the fit, at the evaluation point ``best_fit_point``::
+
+    F_k = 1/2 d^2 chi2_k / (d theta_i d theta_j)
+
+that is, the curvature of the chi2 of source ``k`` at that point, as in
+Eq. (3.10) of arXiv:2105.00006. It needs nothing but the chi2, so the same
+definition serves datasets and external likelihoods alike.
+
+Negative entries
+----------------
+A source's matrix can have negative diagonal entries or eigenvalues. The
+source then takes a negative share in the Fisher and global information
+tables, and another share in the same row goes above 1. For a Gaussian
+dataset with residuals ``r = d - T(theta)`` and slopes ``J = dT/dtheta``::
+
+    F_k = J^T C^-1 J  -  sum_a (C^-1 r)_a  d^2 T_a / (d theta_i d theta_j)
+
+The first term is never negative: it is the curvature the chi2 would have if
+the data equalled the predictions at that point (the Fisher information of
+the Cramer-Rao bound). The second term has either sign. It is there only when
+the predictions are non-linear in the free parameters, through
+
+- quadratic EFT corrections (``use_quad: True``), or
+- a non-linear ``expr`` relation, such as ``OtG = y**2`` or ``c = 1/m**2``
+  (RGE running is linear and does not count),
+
+and it dominates where the source's predictions barely move, to first order,
+along that parameter. For example, with ``OtG = y**2`` the slope
+``dOtG/dy = 2y`` vanishes at ``y = 0``, so near ``y = 0`` a dataset that sees
+only OtG has ``F_yy`` approximately ``-2 r^T C^-1 l``, with ``l`` its linear
+OtG correction. That is negative whenever its data lie above the SM along
+``l``: any ``|y| > 0`` raises OtG towards those data, so the chi2 of this
+dataset really does decrease away from ``y = 0``. A coefficient that a dataset
+sees mostly through its square, with a small linear term, behaves the same.
+
+A negative entry therefore means that the source's chi2 curves downward along
+that direction at the evaluation point: moving away from the point lowers it
+at first. It is neither a numerical error nor a sign that the fit failed. At a
+minimum of the full chi2 the total curvature is still non-negative; only its
+split between the sources changes. External likelihoods follow the same
+definition, and give negative entries wherever their chi2 is not convex.
+
+No source can have a negative entry, at any point, when the predictions are
+linear in the free parameters (``use_quad: False`` and linear ``expr``
+relations). Grouping datasets with ``group:`` adds up their matrices, which
+can make a group's matrix positive where some of its datasets' are not.
+
+A row of the Fisher table whose sources add up to a negative number means the
+evaluation point is not a minimum of the chi2: gradient descent did not
+converge, ``sm_solution: true`` evaluates at the baseline by design, or, under
+``fitcontext``, a sampler's stored best fit is its best sample. The table then
+divides by a negative number, and the global information matrix and the PCA
+refuse a total matrix with a negative eigenvalue.
 """
 
 import logging
@@ -37,6 +96,8 @@ def fisher_information_matrices(
 
     For each source (data-based dataset or external chi2), the Fisher matrix is
     F = 0.5 * H where H is the Hessian of the chi2 evaluated at ``best_fit_point``.
+    It is the curvature of that source's chi2, so it can have negative entries:
+    see the module docstring for when and why.
     To evaluate at the coefficient baseline values, set ``sm_solution: true`` in the
     ``gradient_descent_settings`` runcard block.
 
@@ -75,7 +136,9 @@ def total_fisher_information_matrix(
 ) -> pd.DataFrame:
     """Fisher information matrix of the full likelihood at the best-fit point.
 
-    ``F = 0.5 * H``, with ``H`` the Hessian of the total chi2.
+    ``F = 0.5 * H``, with ``H`` the Hessian of the total chi2. At a minimum of
+    the chi2 it has no negative eigenvalue, even where the matrices of single
+    sources do (see the module docstring); ``pca`` refuses one that has.
 
     To evaluate at the coefficient baseline values instead of a fitted minimum,
     set ``sm_solution: true`` in the ``gradient_descent_settings`` block.
@@ -320,12 +383,13 @@ def global_information_matrix(
     breaks the degeneracy between c_i and other coefficients. The two agree
     when the coefficients are uncorrelated.
 
-    A share is non-negative when F_k is positive semi-definite, as it is for a
-    chi2 linear in the coefficients. With quadratic corrections, or away from
-    the SM point, one source's Hessian can have negative curvature, and its
-    share of some coefficient comes out negative: that source pulls the
-    variance up rather than down, which the others make up for. Such entries
-    are kept and logged with a warning.
+    A share is non-negative when F_k is positive semi-definite, as it is when
+    the predictions are linear in the free parameters. With quadratic
+    corrections or a non-linear ``expr`` relation, one source's chi2 can curve
+    downward at the evaluation point, and its share of some coefficient comes
+    out negative: that source pulls the variance up rather than down, which
+    the others make up for. The module docstring explains when this happens.
+    Such entries are kept and logged with a warning.
 
     The global fit here is the one with F = sum_k F_k, and each per-dataset
     F_k comes from that dataset's own block of the covariance matrix. So the

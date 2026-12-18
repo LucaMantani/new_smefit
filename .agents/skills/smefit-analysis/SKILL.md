@@ -106,8 +106,8 @@ between sources changes.
   decreases for any `|y| > 0`. A coefficient seen mostly through its square
   behaves the same (`O8qt` in the Higgs signal strengths, through ttH).
 - **Never** with predictions linear in the free parameters (`use_quad: False`
-  and linear `expr` relations), at any evaluation point. RGE running is
-  linear. The template runcards keep their relations linear for this reason.
+  and linear `expr` relations), at any evaluation point. The template runcards
+  keep their relations linear for this reason.
 - **Grouping** datasets with `group:` adds up their matrices, which can make
   a group's share positive where one of its datasets' is not.
 - **Display.** The global information table logs a warning, and its heatmap

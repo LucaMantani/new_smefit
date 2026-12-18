@@ -219,6 +219,10 @@ def plot_fisher_diagonals_heatmap(
     cmap : str, optional
         Colormap. Sequential by default: the values are percentage shares, so
         they run one way from zero and a diverging map would invent a midpoint.
+        The colour scale is fixed to 0-100%: a negative share (see
+        :mod:`smefit.fisher`) takes the colour of the bottom of the scale and
+        one above 100% that of the top, while the annotation gives its exact
+        value.
     value_fmt : str, optional
         Format of the per-cell annotation, in percent.
     colorbar : bool, optional
@@ -1877,6 +1881,8 @@ def plot_global_information_heatmap(
     cmap : str, optional
         Colormap. Sequential by default, as for
         :func:`plot_fisher_diagonals_heatmap`: the values are percentage shares.
+        The colour scale is 0-100%, widened to take in any negative share or
+        share above 100% (see :func:`smefit.fisher.global_information_matrix`).
     value_fmt : str, optional
         Format of the per-cell annotation, in percent.
     colorbar : bool, optional

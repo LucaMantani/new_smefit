@@ -56,12 +56,18 @@ datasets:
   # null exempts the dataset from any cut: all 7 bins kept
   - {name: CMS_tt_13TeV_dilep_2016_Mtt, order: NLO_QCD, group: Top, max_scale: null}
 
-# Coefficients to fit
+# Coefficients to fit. y is a free parameter but not a Wilson coefficient: it
+# enters only through the expr relations of OtG and OpBox. These are linear on
+# purpose, so that the Fisher and global information tables of
+# report_post_fit.yaml have no negative shares for this fit. A non-linear
+# relation, such as y**2, can give one; so can a coefficient that a data group
+# sees mostly through its square (O8qt in the Higgs data, through ttH). The
+# module docstring of smefit/fisher.py explains when and why.
 coefficients:
   OtG:
     free: False
     vars: [y, OpWB]
-    expr: "y**2 + 0.5*OpWB**2"
+    expr: "y + 0.5*OpWB"
   OpWB:
     free: True
     prior: {dist: uniform, low: -0.5, high: 0.5}
@@ -76,9 +82,6 @@ coefficients:
   y:
     free: True
     prior: {dist: gaussian, mean: 0.0, std: 1.0}
-  O8qt:
-    free: True
-    prior: {dist: uniform, low: -5.0, high: 5.0}
   Oeu:
     free: True
     prior: {dist: uniform, low: -1.0, high: 1.0}

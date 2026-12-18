@@ -85,10 +85,43 @@ Reading a row:
 - A source can earn a large share of a coefficient it has no sensitivity to,
   by pinning a correlated one; and a source sensitive to a coefficient can get
   ~0% if another source already fixes that direction.
-- **A negative share** (with another above 100% to compensate) means that
-  source's chi2 has negative curvature at the evaluation point — possible with
-  quadratic corrections or away from the SM point. It is real, logged as a
-  warning, and the heatmap's colour range widens to show it rather than clip.
+- **A negative share** (with another above 100% to compensate) can appear in
+  this table and in the Fisher table: see "Negative shares" below.
+
+### Negative shares
+
+The Fisher matrices are half the Hessian of each source's chi2 at the
+evaluation point. A negative share means that source's chi2 **curves downward**
+along that coefficient there: moving away from the point lowers it at first.
+It is not a numerical error and does not mean the fit failed: at a minimum of
+the full chi2 the total curvature is still not negative, only its split
+between sources changes.
+
+- **When.** Only with predictions that are non-linear in the free parameters
+  (quadratic EFT corrections, `use_quad: True`, or a non-linear `expr` such as
+  `y**2` or `1/m**2`), and where the source's predictions barely move, to first
+  order, along that parameter. Typical case: `OtG = y**2` near `y = 0`, where
+  the slope `2y` vanishes. A top dataset that sees only OtG then has no
+  first-order sensitivity to `y`, and if its data lie above the SM its chi2
+  decreases for any `|y| > 0`. A coefficient seen mostly through its square
+  behaves the same (`O8qt` in the Higgs signal strengths, through ttH).
+- **Never** with predictions linear in the free parameters (`use_quad: False`
+  and linear `expr` relations), at any evaluation point. RGE running is
+  linear. The template runcards keep their relations linear for this reason.
+- **Grouping** datasets with `group:` adds up their matrices, which can make
+  a group's share positive where one of its datasets' is not.
+- **Display.** The global information table logs a warning, and its heatmap
+  widens its colour range to show the cell. The Fisher table logs nothing, and
+  its heatmap gives a negative share the colour of the bottom of the 0–100%
+  scale; the printed number is exact.
+- **Not at a minimum.** If the evaluation point is not a minimum of the chi2
+  (gradient descent not converged, `sm_solution: true`, or under `fitcontext`
+  a sampler's best sample), a row's sources can add up to a negative number.
+  The Fisher table divides by it anyway, flipping the signs, while the global
+  information matrix and the PCA refuse such a matrix with an error.
+
+The derivation, with the formula for a Gaussian dataset, is in the module
+docstring of `smefit/fisher.py`.
 
 A report can also be run over fits that already exist on disk, refitting
 nothing: list them under `fits:`, and run an action once per fit by putting it

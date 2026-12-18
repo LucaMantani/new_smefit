@@ -4,26 +4,70 @@ Working notes for branch `fix_negative_fisher_info`, branched from `main` at
 e6f5872. This folder is scaffolding for the fix: **delete it before the branch
 is merged.**
 
-## Status (2026-12-14)
+## Status (2026-12-17)
 
-- Diagnosis done, reproduced on a toy model (`repro_issue48.py`) and
-  **confirmed on the real template** (`real_template_check.py`, see
-  "Reproduction").
-- **Decided:** external likelihoods follow option A (see "External
-  likelihoods").
-- `main` merged in on 2026-12-14 (merge commit d1c1d3a). It brings PR #189,
-  which keeps the per-dataset covariance blocks of `build_datasets_chi2` in
-  NumPy; step 1 of the plan has to respect that (see there).
-- One point still open: whether to keep a check that the evaluation point is
-  a minimum (see "Open points").
-- **Out of scope (decided 2026-12-14):** a posterior-averaged Fisher matrix,
-  which would let the quadratic terms count beyond the local slope, goes to a
-  separate issue and a separate PR: issue #208 (see "Out of scope").
-- **On hold (2026-12-14):** which definition to use is being discussed with
-  the collaborators: keep the current ½·Hessian, or switch to JᵀC⁻¹J as
-  planned here (see "Current vs proposed"). Nothing is implemented until that
-  is settled.
-- No smefit code changed yet.
+**Decided with the collaborators: keep the ½·Hessian definition**, for its
+flexibility and generality (it needs nothing but a χ², so it serves external
+likelihoods too). Instead of switching definition, this branch
+
+1. **documents when and why negative entries appear.** The derivation is in the
+   module docstring of `smefit/fisher.py`, and the other places point to it:
+   the docstrings of `fisher_information_matrices`,
+   `total_fisher_information_matrix`, `global_information_matrix`, the two
+   tables and the two heatmaps; "Negative shares" in the `smefit-analysis`
+   skill (plus `troubleshooting.md`); a bullet in the `smefit-runcard` skill's
+   `coefficients.md`; and the text of the report in `report_post_fit.yaml`.
+2. **changes the template runcards so their reports show none:**
+   - `OtG = y + 0.5*OpWB` instead of `y**2 + 0.5*OpWB**2`, in every template
+     that has the block (`report_pre_fit`, `ultranest_fit`, `blackjax_fit`,
+     `hessian_fit`, `rge`);
+   - `O8qt` removed from `ultranest_fit.yaml`. The Higgs signal strengths see it
+     through ttH, mostly through its square, so the Higgs group took about −5%
+     of its row (and Top +105%) whatever the `y` relation, with or without RGE;
+   - `report_post_fit.yaml`'s `params_to_plot` example names `Oeu` instead.
+
+Checked with `check_template_shares.py` (gradient-descent best fit; the
+`square` variant reproduces the issue) and with real runs on database
+`b96febea`:
+
+| Setup | Before | After |
+|---|---|---|
+| `report_pre_fit.yaml` | LHC-top and LHC-4H negative for OpD, OpWB, y; y ← LHC-Higgs 1.0016 | all shares in [0, 1], grouped matrices have no negative eigenvalue |
+| `ultranest_fit.yaml` (GD point) | O8qt ← Higgs −0.056, Top 1.052; Top slightly negative on OpD, OpWB, y | all in [0, 1], also in the PCA basis |
+| `blackjax_fit.yaml`, `hessian_fit.yaml` | one −0.0000 global share (Drell–Yan on OpWB, BlackJAX setup) | all in [0, 1], also in the PCA basis |
+| real `smefit` runs: `report_pre_fit.yaml`; `analytical_fit.yaml` + `ultranest_fit.yaml`, then `report_post_fit.yaml` | — | every Fisher, global information and PCA-basis Fisher table in [0, 1]; no negative-share warning |
+
+Single datasets still have negative entries with the linear relation (19 of
+72 sources in `report_pre_fit.yaml`, from the quadratic EFT terms), but the
+group sums the reports show are positive.
+
+Alternatives tried and not adopted:
+
+- **`OtG = y**2 + 0.5*OpWB`** (2026-12-17): the `y` row keeps its negatives
+  (`report_pre_fit.yaml`: y ← LHC-top −0.0015 Fisher, −0.0017 global; the
+  same as with the original relation). The slope 2y still vanishes where
+  `OpBox = 100*y` holds `y`; only the OpWB entries go.
+- **Keep `y**2 + 0.5*OpWB**2`, change the datasets instead** (2026-12-18):
+  - `report_pre_fit.yaml`: dropping the 24 datasets with a negative `y` entry
+    (16 of 38 LHC-top, 7 of 8 LHC-4H, `ATLAS_WhelF_8TeV`) gives clean tables.
+    But they are exactly the datasets whose data pull OtG up. LHC-top's `y`
+    entry becomes +45.7, of which 0.014 is first-order sensitivity
+    (JᵀC⁻¹J): the share is positive only because of which data were kept.
+  - `ultranest_fit.yaml` with `O8qt`: needs the Higgs signal strengths
+    replaced by WH, ZH, ggF→ZZ and ggF→γγ (no ttH), `CMS_tt_13TeV_Mtt` replaced
+    by `CMS_tt_13TeV_ljets_2016_Mtt`, and no `rge` block (the running feeds
+    `O8qt` into the Higgs data). Clean at the gradient-descent point, but the
+    real UltraNest run then gives OpD ← Drell–Yan −0.0004 in the global table
+    at the fit's best sample.
+  - In both, the signs depend on the measured central values and on the
+    evaluation point, so a database update or `sm_solution: true` can bring
+    them back. The linear relation removes the `y**2` cause for any data and
+    point.
+
+Everything below this section is the analysis that led to the decision. The
+JᵀC⁻¹J switch it plans ("Current vs proposed", "Plan", "External
+likelihoods", "Open points") was **not adopted**; the posterior-averaged
+Fisher remains issue #208.
 
 ## The issue
 

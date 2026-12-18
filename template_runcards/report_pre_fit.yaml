@@ -124,12 +124,16 @@ pca_settings:
     # eigenvector components below this are left out of the printed combination
     min_weight: 0.01
 
-# Coefficients to fit
+# Coefficients to fit. y is a free parameter but not a Wilson coefficient: it
+# enters only through the expr relations of OtG and OpBox. These are linear on
+# purpose: with a non-linear one, such as y**2, a data group can get a negative
+# share in the Fisher and global information tables. The module docstring of
+# smefit/fisher.py explains when and why.
 coefficients:
   OtG:
     free: False
     vars: [y, OpWB]
-    expr: "y**2 + 0.5*OpWB**2"
+    expr: "y + 0.5*OpWB"
   OpWB:
     free: True
     prior: {dist: uniform, low: -0.5, high: 0.5}

@@ -58,6 +58,10 @@ OtG:
   operators you omit are simply not varied.
 - Constrained coefficients make the model nonlinear even at `use_quad: False`
   if the expression is nonlinear — `run_analytic_fit` is then invalid.
+- A nonlinear expression also lets a dataset take a **negative share** in the
+  Fisher and global information tables, e.g. `y` in `expr: "y**2"` evaluated
+  near `y = 0`: see "Negative shares" in the smefit-analysis skill. The
+  template runcards keep their relations linear for this reason.
 - Individual-fit actions (`run_individual_*_fits`) loop over the **free**
   coefficients one at a time; fixed/constrained entries are kept as-is in each
   single-parameter fit.

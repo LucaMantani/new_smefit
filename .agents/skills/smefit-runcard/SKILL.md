@@ -37,7 +37,7 @@ code and kept in sync by CI:
    Take the **structure** from them — settings blocks, key names, which blocks
    pair with which action — but treat their `datasets`, `coefficients` and
    `external_chi2` entries as placeholders: they are the repo's smoke-test
-   values (e.g. `expr: "y**2 + 0.5*OpWB**2"`), not a physics starting point.
+   values (e.g. `expr: "y + 0.5*OpWB"`), not a physics starting point.
    Replace them using steps 3–4.
 
 2. **Resolve `data_path` / `theory_path`**. Prefer the shareable prefix form —

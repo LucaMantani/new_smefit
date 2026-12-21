@@ -38,11 +38,13 @@ fits:
 # The one fit whose datasets are written by `write_dataset_table` (see `actions_` below).
 fit: {name: ultranest_fit, path: '.'}
 
-# Operator pulls can be plotted for a saved one-at-a-time fit
-# or a fit with one free coefficient. A standalone runcard
-# for those fits looks like this:
+# Operator pulls: how many standard deviations zero lies from each best fit.
+# `pull_types` says how they are measured, one figure per type; the default,
+# likelihood_ratio, needs a saved one-at-a-time fit or a fit with one free
+# coefficient. A standalone runcard for those fits looks like this:
 #   fits:
 #     - {name: my_individual_fit, path: '.'}
+#   pull_types: [likelihood_ratio]
 #   actions_:
 #     - fits plot_coefficient_pulls
 # In a report on those fits, use {@plot_coefficient_pulls@} inside {@with fits@}.

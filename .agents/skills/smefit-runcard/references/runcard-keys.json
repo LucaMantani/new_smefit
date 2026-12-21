@@ -313,6 +313,10 @@
         "seed"
       ]
     },
+    "pull_types": {
+      "defaults": {},
+      "known_keys": null
+    },
     "rge": {
       "defaults": {
         "obs_scale": "'dynamic'",
@@ -399,6 +403,7 @@
     "params_to_plot",
     "pca_settings",
     "pseudodata_settings",
+    "pull_types",
     "rescale_bounds",
     "rge",
     "round_val",

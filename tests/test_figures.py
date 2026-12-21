@@ -548,6 +548,8 @@ def test_plot_coefficient_pulls_from_saved_fit(
 
     names = ["OpA", "OpB"] if individual else ["OpA"]
     action = "run_individual_ultranest_fits" if individual else "run_ultranest_fit"
+    # OpB's prior stops at zero, while the data prefer it negative.
+    priors = {"OpB": {"dist": "uniform", "low": 0.0, "high": 30.0}}
     runcard = {
         "actions_": [action],
         "datasets": [{"name": "TESTDATA", "order": "NLO"}],
@@ -555,14 +557,25 @@ def test_plot_coefficient_pulls_from_saved_fit(
         "theory_path": str(fixtures_theory_path),
         "use_t0": False,
         "use_theory_covmat": False,
-        "coefficients": {name: {"free": True} for name in names},
+        "coefficients": {
+            name: {"free": True, **({"prior": priors[name]} if name in priors else {})}
+            for name in names
+        },
     }
-    # At -9, OpA closes the entire TESTDATA residual and OpB closes half
-    # of it. A sampler's best saved point can still have a nonzero chi2.
+    # At -9, OpA closes the entire TESTDATA residual: its pull is all of
+    # chi2(0). OpB would need -18, outside its prior: its best fit, and its
+    # pull, are zero.
     chi2_zero = float(smefitAPI.chi2(**runcard)(jnp.zeros(len(names))))
-    best_chi2 = {"OpA": 0.0, "OpB": chi2_zero / 4}
+    expected = {"OpA": np.sqrt(chi2_zero), "OpB": 0.0}
+    best_fit = {"OpA": -9.0, "OpB": 0.0}
     results = [
-        FitResult([name], {name: -9.0}, -best_chi2[name] / 2, num_data=3)
+        FitResult(
+            [name],
+            {name: best_fit[name]},
+            -0.5,
+            num_data=3,
+            prior_specs={name: priors[name]} if name in priors else None,
+        )
         for name in names
     ]
     folder = tmp_path / "my_fit"
@@ -573,6 +586,7 @@ def test_plot_coefficient_pulls_from_saved_fit(
     report = {
         "fits": [{"name": folder.name, "path": str(tmp_path), "label": "My fit"}],
         "params_to_plot": ["OpB", "OpOther", "OpA"],
+        "pull_types": "likelihood_ratio",
         "latex_labels": {name: "$c$" for name in names},
     }
     config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
@@ -587,22 +601,43 @@ def test_plot_coefficient_pulls_from_saved_fit(
     builder.resolve_fuzzytargets()
     builder.execute_sequential()
 
-    fig = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    ((fig, suffix),) = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    assert suffix == "likelihood_ratio"
     ax = fig.axes[0]
     assert ax.get_title() == "My fit"
+    assert ax.get_xlabel() == r"Pull ($\sigma$, likelihood ratio)"
     assert [t.get_text() for t in ax.get_yticklabels()] == ["$c$"] * len(names)
     # Equal LaTeX labels must still occupy separate rows in requested order.
     assert ax.yaxis_inverted()
     bars = sorted(ax.containers[0], key=lambda bar: bar.get_y())
     assert len({bar.get_y() for bar in bars}) == len(names)
     assert [bar.get_width() for bar in bars] == pytest.approx(
-        [np.sqrt(chi2_zero - best_chi2[name]) for name in reversed(names)]
+        [expected[name] for name in reversed(names)], abs=1e-3
     )
+
+
+def test_plot_coefficient_pulls_draws_one_figure_per_pull_type(monkeypatch):
+    from smefit import fit_result
+
+    def fake(fit, params):
+        return {"OpA": (2.5, True), "OpZZ": None}
+
+    monkeypatch.setitem(fit_result._PULL_TYPES, "fake", fit_result.PullType("F", fake))
+    monkeypatch.setitem(fit_result._PULL_TYPES, "other", fit_result.PullType("O", fake))
+    figures = list(
+        plot_coefficient_pulls(_fit(), latex_label=_plain, pull_types=["other", "fake"])
+    )
+    assert [suffix for _, suffix in figures] == ["other", "fake"]
+    ax = figures[1][0].axes[0]
+    assert ax.get_xlabel() == r"Pull ($\sigma$, F)"
+    # A lower bound is marked, and a coefficient with no pull keeps its row.
+    assert [t.get_text() for t in ax.texts] == ["$>$2.50", "n/a"]
+    assert [bar.get_width() for bar in ax.containers[0]] == [2.5, 0.0]
 
 
 def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested():
     with pytest.raises(ValueError, match="one-parameter fits"):
-        plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA")
+        list(plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA"))
 
 
 # ---------------------------------------------------------------------------

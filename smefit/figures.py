@@ -6,7 +6,7 @@ Functions for creating figures and plots.
 
 import itertools
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 import jax.numpy as jnp
@@ -25,7 +25,7 @@ from reportengine.figure import figure, figuregen
 
 from smefit.core import DataGroup
 from smefit.credible_intervals import bounds_settings
-from smefit.fit_result import Fit, FitNode, FitResult
+from smefit.fit_result import _PULL_TYPES, Fit, FitNode, FitResult, pull_settings
 from smefit.model import EFTModel
 from smefit.pca import PCA
 from smefit.plot_utils import (
@@ -366,33 +366,61 @@ def plot_pca_spectrum(pca: PCA, latex_label: Callable) -> Figure:
     return fig
 
 
-@figure
+@figuregen
 def plot_coefficient_pulls(
     fit: FitNode,
     latex_label: Callable,
     params_to_plot: Sequence | str | None = None,
-) -> Figure:
-    r"""Plot the one-parameter likelihood-ratio pull of each fitted coefficient.
+    pull_types: str | Sequence | None = None,
+) -> Iterator[tuple[Figure, str]]:
+    r"""Plot how many standard deviations zero lies from each coefficient's best fit.
 
-    Each bar shows :math:`\sqrt{\chi^2(c_i=0)-\chi^2(\hat c_i)}` for the
-    likelihood in which only that coefficient was free. Use a saved set of
-    individual fits or a fit with one free coefficient. The fit's input files
-    are needed to rebuild the likelihood. Fixed values and expression
-    constraints apply at both points. The scale in Gaussian standard
-    deviations uses the one-degree-of-freedom conversion in
-    `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_.
+    Each bar is a pull of :meth:`Fit.pulls`. ``pull_types`` says how it is
+    measured, one figure per type, each yielded with the type as its suffix:
+
+    - ``likelihood_ratio`` (the default):
+      :math:`\sqrt{\chi^2(c_i=0)-\chi^2_{\min}}` in the likelihood in which
+      only that coefficient was free. Use a saved set of individual fits or a
+      fit with one free coefficient. The fit's input files are needed to
+      rebuild the likelihood; posterior samples are not. Fixed values and
+      expression constraints apply throughout. The scale in Gaussian
+      standard deviations uses the one-degree-of-freedom conversion in
+      `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_.
+
+    A pull beyond what the fit resolves is a lower bound, labelled ``>``. A
+    coefficient with no pull of a type keeps its row, with no bar, labelled
+    n/a.
 
     ``params_to_plot`` selects and orders the rows from top to bottom.
     """
-    pulls = fit.coefficient_pulls(params_to_plot)
+    for pull_type in pull_settings(pull_types):
+        figure = _pull_figure(
+            fit.pulls(pull_type, params_to_plot),
+            latex_label,
+            fit.plot_label,
+            rf"Pull ($\sigma$, {_PULL_TYPES[pull_type].label})",
+        )
+        yield figure, pull_type
 
+
+def _pull_figure(
+    pulls: Mapping[str, tuple[float, bool] | None],
+    latex_label: Callable[[str], str],
+    title: str,
+    xlabel: str,
+) -> Figure:
+    """One horizontal bar per coefficient, top to bottom in the order of
+    ``pulls`` (the return value of :meth:`Fit.pulls`), with its value written
+    beside it, ``>`` before a lower bound, and dashed lines at 1 and 2
+    standard deviations. A pull of None is a row with no bar, labelled n/a."""
+    widths = [0.0 if pull is None else pull[0] for pull in pulls.values()]
     set_plot_style()
     fig, ax = plt.subplots(
         figsize=(8, max(3, 0.5 * len(pulls) + 1.5)), layout="constrained"
     )
     rows = np.arange(len(pulls))
     bar_height = 0.6
-    bars = ax.barh(rows, list(pulls.values()), height=bar_height)
+    bars = ax.barh(rows, widths, height=bar_height)
     ax.set_yticks(rows, [latex_label(name) for name in pulls])
     # One unit per row, and at least twice the bar height, so that a single
     # bar fills at most half of the plot. Top to bottom in the requested order.
@@ -400,20 +428,24 @@ def plot_coefficient_pulls(
     centre = (len(pulls) - 1) / 2
     ax.set_ylim(centre + half_span, centre - half_span)
     # The white box keeps the 1 and 2 sigma lines from crossing the values.
+    # With usetex a bare ">" is typeset as an inverted question mark.
     ax.bar_label(
         bars,
-        fmt="%.2f",
+        labels=[
+            "n/a" if pull is None else ("$>$" if pull[1] else "") + f"{pull[0]:.2f}"
+            for pull in pulls.values()
+        ],
         padding=4,
         fontsize=12,
         bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
     )
-    ax.set_xlim(0, 1.15 * max(1.0, max(pulls.values())))
+    ax.set_xlim(0, 1.15 * max(1.0, *widths))
     ax.set_axisbelow(True)
     ax.grid(axis="x", alpha=0.3)
     for level in (1, 2):
         ax.axvline(level, color="0.3", linestyle="--", linewidth=1.5, zorder=0.6)
-    ax.set_xlabel(r"Pull ($\sigma$)")
-    ax.set_title(fit.plot_label)
+    ax.set_xlabel(xlabel)
+    ax.set_title(title)
     return fig
 
 

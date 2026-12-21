@@ -12,7 +12,7 @@ import yaml
 from reportengine.configparser import BadInputType, ConfigError, ExplicitNode
 from reportengine.namespaces import NSList
 
-from smefit import credible_intervals, figures, tables
+from smefit import credible_intervals, figures, fit_result, tables
 from smefit.blackjax_samplers import BJ_ALGORITHM_SETTINGS, BJ_SHARED_SETTINGS
 from smefit.chi2 import Chi2
 from smefit.config import smefitConfig
@@ -1714,6 +1714,32 @@ def test_parse_interval_types_rejects_an_unknown_type(cfg):
 def test_parse_interval_types_rejects_an_empty_list(cfg):
     with pytest.raises(ConfigError, match="interval_types is empty"):
         cfg.parse_interval_types([])
+
+
+def test_parse_pull_types_wraps_a_single_name(cfg):
+    assert cfg.parse_pull_types("likelihood_ratio") == ["likelihood_ratio"]
+
+
+def test_parse_pull_types_keeps_a_list_in_order(cfg, monkeypatch):
+    monkeypatch.setitem(
+        fit_result._PULL_TYPES, "fake", fit_result.PullType("fake", lambda f, p: {})
+    )
+
+    assert cfg.parse_pull_types(["fake", "likelihood_ratio"]) == [
+        "fake",
+        "likelihood_ratio",
+    ]
+
+
+def test_parse_pull_types_rejects_an_unknown_type(cfg):
+    """A typo fails when the runcard is read, not halfway through a report."""
+    with pytest.raises(ConfigError, match="Unknown pull_type 'likelihood'"):
+        cfg.parse_pull_types(["likelihood_ratio", "likelihood"])
+
+
+def test_parse_pull_types_rejects_an_empty_list(cfg):
+    with pytest.raises(ConfigError, match="pull_types is empty"):
+        cfg.parse_pull_types([])
 
 
 def test_parse_fits_requires_a_name(cfg):

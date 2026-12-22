@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from smefit import credible_intervals
-from smefit.fit_result import Fit, FitResult, FitResultGroup
+from smefit.fit_result import Fit, FitResult, FitResultGroup, pull_settings
 
 if TYPE_CHECKING:
     from smefit.pca import PCA
@@ -1044,6 +1044,24 @@ def test_likelihood_ratio_pulls_use_the_original_one_parameter_model(
     assert fit.pulls("likelihood_ratio", ["OpA"]) == {
         "OpA": (pytest.approx(-shift / sigma, rel=1e-4), False)
     }
+
+
+@pytest.mark.parametrize(
+    ("pull_types", "expected"),
+    [
+        (None, ["likelihood_ratio"]),
+        # as an action argument, plot_coefficient_pulls(pull_types="...")
+        ("likelihood_ratio", ["likelihood_ratio"]),
+        (("b", "a"), ["b", "a"]),
+    ],
+)
+def test_pull_settings(pull_types, expected):
+    assert pull_settings(pull_types) == expected
+
+
+def test_pull_settings_rejects_an_empty_list():
+    with pytest.raises(ValueError, match="pull_types is empty"):
+        pull_settings([])
 
 
 def test_pulls_refuse_an_unknown_pull_type():

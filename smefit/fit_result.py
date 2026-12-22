@@ -1003,9 +1003,15 @@ class Fit:
                 "require coefficients in the fitted basis."
             )
         if isinstance(result, FitResultGroup):
-            # Share the data and covariance nodes across the selected individual fits.
-            runcard["params_to_plot"] = names
-            likelihoods = smefitAPI.pull_individual_chi2s(**runcard)
+            # One likelihood per free coefficient, in the configured order. They
+            # share the data and covariance, so building those not asked for is
+            # cheap.
+            individual_chi2s = dict(
+                zip(
+                    configured_names, smefitAPI.individual_chi2s(**runcard), strict=True
+                )
+            )
+            likelihoods = [individual_chi2s[name] for name in names]
         else:
             likelihoods = [smefitAPI.chi2(**runcard)]
 

@@ -45,7 +45,6 @@
     "pcabasis",
     "prior",
     "pseudodata",
-    "pull_coefficients",
     "rge_matrix",
     "scale_masks",
     "theory",
@@ -104,6 +103,7 @@
     "n_eval",
     "n_samples",
     "n_steps",
+    "params_to_plot",
     "rescale_bounds",
     "round_val",
     "seed",
@@ -128,12 +128,6 @@
         "prior",
         "scale_masks",
         "theory"
-      ]
-    },
-    "params_to_plot": {
-      "default": "None",
-      "used_by": [
-        "pull_coefficients"
       ]
     },
     "use_quad": {

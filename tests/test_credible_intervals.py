@@ -492,6 +492,30 @@ def test_the_pull_search_shows_only_the_first_getdist_message(monkeypatch, caplo
     assert credible_intervals._FIRST_GETDIST_WARNING not in logging.getLogger().filters
 
 
+def test_the_pull_search_shows_every_message_not_from_getdist(monkeypatch, caplog):
+    """Only getdist's repeats are dropped: a message logged through the root
+    logger from any other file is shown every time, and does not use up the
+    one getdist message."""
+    import logging
+
+    monkeypatch.setattr(credible_intervals._FIRST_GETDIST_WARNING, "shown", False)
+
+    def chatty_region(_values, level, _bounds):
+        # logs from this file, which is not getdist's
+        logging.warning("not from getdist")
+        half_width = credible_intervals._pull_of(level)
+        return [(1.5 - half_width, 1.5 + half_width)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, "chatty", chatty_region)
+
+    with caplog.at_level(logging.WARNING):
+        credible_pull(np.arange(1000.0), "chatty")
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) > 1 and set(messages) == {"not from getdist"}
+    assert not credible_intervals._FIRST_GETDIST_WARNING.shown
+
+
 @pytest.mark.parametrize("bounds", [(0.0, None), (None, 0.0)])
 def test_no_eti_pull_when_zero_is_an_edge_of_the_support(bounds):
     """Zero is then outside every equal-tailed interval: a peak at zero and a

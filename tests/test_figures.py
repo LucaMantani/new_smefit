@@ -563,10 +563,10 @@ def test_plot_coefficient_pulls_from_saved_fit(
         },
     }
     # At -9, OpA closes the entire TESTDATA residual: its pull is all of
-    # chi2(0). OpB would need -18, outside its prior: its best fit, and its
-    # pull, are zero.
+    # chi2(0), negative like its best fit. OpB would need -18, outside its
+    # prior: its best fit, and its pull, are zero.
     chi2_zero = float(smefitAPI.chi2(**runcard)(jnp.zeros(len(names))))
-    expected = {"OpA": np.sqrt(chi2_zero), "OpB": 0.0}
+    expected = {"OpA": -np.sqrt(chi2_zero), "OpB": 0.0}
     best_fit = {"OpA": -9.0, "OpB": 0.0}
     results = [
         FitResult(
@@ -620,7 +620,7 @@ def test_plot_coefficient_pulls_draws_one_figure_per_pull_type(monkeypatch):
     from smefit import fit_result
 
     def fake(fit, params):
-        return {"OpA": (2.5, True), "OpZZ": None}
+        return {"OpA": (2.5, True), "OpB": (-3.0, True), "OpZZ": None}
 
     monkeypatch.setitem(fit_result._PULL_TYPES, "fake", fit_result.PullType("F", fake))
     monkeypatch.setitem(fit_result._PULL_TYPES, "other", fit_result.PullType("O", fake))
@@ -630,9 +630,29 @@ def test_plot_coefficient_pulls_draws_one_figure_per_pull_type(monkeypatch):
     assert [suffix for _, suffix in figures] == ["other", "fake"]
     ax = figures[1][0].axes[0]
     assert ax.get_xlabel() == r"Pull ($\sigma$, F)"
-    # A lower bound is marked, and a coefficient with no pull keeps its row.
-    assert [t.get_text() for t in ax.texts] == ["$>$2.50", "n/a"]
-    assert [bar.get_width() for bar in ax.containers[0]] == [2.5, 0.0]
+    # A bound is marked on the side the pull points to, and a coefficient
+    # with no pull keeps its row.
+    assert [t.get_text() for t in ax.texts] == ["$>$ 2.50", "$<$ $-$3.00", "n/a"]
+    assert [bar.get_width() for bar in ax.containers[0]] == [2.5, -3.0, 0.0]
+    # Symmetric about zero, with room beyond the longest bar on either side.
+    low, high = ax.get_xlim()
+    assert low == -high and high > 3.0
+
+
+@pytest.mark.parametrize(
+    ("pull", "label"),
+    [
+        ((1.234, False), "1.23"),
+        ((-1.234, False), "$-$1.23"),
+        # a pull at zero up to the minimiser's noise is not written -0.00
+        ((-0.001, False), "0.00"),
+        (None, "n/a"),
+    ],
+)
+def test_pull_label(pull, label):
+    from smefit.figures import _pull_label
+
+    assert _pull_label(pull) == label
 
 
 def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested():

@@ -373,23 +373,26 @@ def plot_coefficient_pulls(
     params_to_plot: Sequence | str | None = None,
     pull_types: str | Sequence | None = None,
 ) -> Iterator[tuple[Figure, str]]:
-    r"""Plot how many standard deviations zero lies from each coefficient's best fit.
+    r"""Plot how many standard deviations each coefficient's best fit lies from zero.
 
-    Each bar is a pull of :meth:`Fit.pulls`. ``pull_types`` says how it is
+    Each bar is a pull of :meth:`Fit.pulls`, signed. ``pull_types`` says how it is
     measured, one figure per type, each yielded with the type as its suffix:
 
     - ``likelihood_ratio`` (the default):
-      :math:`\sqrt{\chi^2(c_i=0)-\chi^2_{\min}}` in the likelihood in which
-      only that coefficient was free. Use a saved set of individual fits or a
-      fit with one free coefficient. The fit's input files are needed to
-      rebuild the likelihood; posterior samples are not. Fixed values and
-      expression constraints apply throughout. The scale in Gaussian
-      standard deviations uses the one-degree-of-freedom conversion in
-      `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_.
+      :math:`\mathrm{sign}(\hat c_i)\sqrt{\chi^2(c_i=0)-\chi^2_{\min}}` in the
+      likelihood in which only that coefficient was free, every other one
+      held at its fixed value. Use a saved set of individual fits or a fit
+      with one free coefficient. The fit's input files are needed to rebuild
+      the likelihood; posterior samples are not. Fixed values and expression
+      constraints apply throughout. The scale in Gaussian standard deviations
+      uses the one-degree-of-freedom conversion in
+      `flavio.statistics.functions.pull <https://flav-io.github.io/apidoc/flavio/statistics/functions.m.html#flavio.statistics.functions.pull>`_,
+      which is exact for linear EFT corrections and approximate with
+      ``use_quad``.
 
-    A pull beyond what the fit resolves is a lower bound, labelled ``>``. A
-    coefficient with no pull of a type keeps its row, with no bar, labelled
-    n/a.
+    A pull beyond what the fit resolves only bounds the true one, labelled
+    ``>`` (or ``<`` for a negative pull). A coefficient with no pull of a type
+    keeps its row, with no bar, labelled n/a.
 
     ``params_to_plot`` selects and orders the rows from top to bottom.
     """
@@ -403,6 +406,21 @@ def plot_coefficient_pulls(
         yield figure, pull_type
 
 
+def _pull_label(pull: tuple[float, bool] | None) -> str:
+    """How a bar of :func:`_pull_figure` writes its pull: to two decimals,
+    ``>`` or ``<`` before a bound.
+
+    """
+    if pull is None:
+        return "n/a"
+    value, is_bound = pull
+    # + 0.0 keeps a pull that rounds to zero from being written -0.00
+    shown = round(value, 2) + 0.0
+    bound = ("$>$ " if value >= 0 else "$<$ ") if is_bound else ""
+    minus = "$-$" if shown < 0 else ""
+    return f"{bound}{minus}{abs(shown):.2f}"
+
+
 def _pull_figure(
     pulls: Mapping[str, tuple[float, bool] | None],
     latex_label: Callable[[str], str],
@@ -410,9 +428,11 @@ def _pull_figure(
     xlabel: str,
 ) -> Figure:
     """One horizontal bar per coefficient, top to bottom in the order of
-    ``pulls`` (the return value of :meth:`Fit.pulls`), with its value written
-    beside it, ``>`` before a lower bound, and dashed lines at 1 and 2
-    standard deviations. A pull of None is a row with no bar, labelled n/a."""
+    ``pulls`` (the return value of :meth:`Fit.pulls`), drawn from zero to its
+    signed pull, with the value written at its end (:func:`_pull_label`).
+    The axis is symmetric about zero, with dashed lines at 1 and 2 standard
+    deviations either side. A pull of None is a row with no bar, labelled
+    n/a."""
     widths = [0.0 if pull is None else pull[0] for pull in pulls.values()]
     set_plot_style()
     fig, ax = plt.subplots(
@@ -427,22 +447,23 @@ def _pull_figure(
     half_span = max(len(pulls), 2 * bar_height) / 2
     centre = (len(pulls) - 1) / 2
     ax.set_ylim(centre + half_span, centre - half_span)
-    # The white box keeps the 1 and 2 sigma lines from crossing the values.
-    # With usetex a bare ">" is typeset as an inverted question mark.
+    # Written past the end of the bar, left of a negative one. The white box
+    # keeps the 1 and 2 sigma lines from crossing the values.
     ax.bar_label(
         bars,
-        labels=[
-            "n/a" if pull is None else ("$>$" if pull[1] else "") + f"{pull[0]:.2f}"
-            for pull in pulls.values()
-        ],
+        labels=[_pull_label(pull) for pull in pulls.values()],
         padding=4,
         fontsize=12,
         bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
     )
-    ax.set_xlim(0, 1.15 * max(1.0, *widths))
+    # Symmetric, so that the side a bar points to reads at a glance, and room
+    # for the label beyond the longest bar.
+    reach = 1.3 * max(1.0, *(abs(width) for width in widths))
+    ax.set_xlim(-reach, reach)
     ax.set_axisbelow(True)
     ax.grid(axis="x", alpha=0.3)
-    for level in (1, 2):
+    ax.axvline(0, color="0.2", linewidth=1, zorder=0.6)
+    for level in (-2, -1, 1, 2):
         ax.axvline(level, color="0.3", linestyle="--", linewidth=1.5, zorder=0.6)
     ax.set_xlabel(xlabel)
     ax.set_title(title)

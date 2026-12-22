@@ -1040,8 +1040,9 @@ def test_likelihood_ratio_pulls_use_the_original_one_parameter_model(
     # In TESTDATA the errors divided by the bin index are constant, with
     # independent stat and UNCORR pieces and a single shared CORR piece.
     sigma = math.sqrt((0.1**2 + 0.05**2) / 3 + 0.02**2)
+    # The best fit is negative, and so is the pull.
     assert fit.pulls("likelihood_ratio", ["OpA"]) == {
-        "OpA": (pytest.approx(shift / sigma, rel=1e-4), False)
+        "OpA": (pytest.approx(-shift / sigma, rel=1e-4), False)
     }
 
 
@@ -1124,8 +1125,8 @@ def test_likelihood_ratio_pull_finds_a_deeper_minimum_than_the_stored_one(
     monkeypatch, caplog
 ):
     """Two minima, near -1 and +1, the one at -1 deeper by about 2: a stored
-    best fit in the shallower one still gives the pull of the deeper, and the
-    report says the stored point is not at the minimum."""
+    best fit in the shallower one still gives the pull of the deeper, sign
+    included, and the report says the stored point is not at the minimum."""
 
     def chi2(c):
         return 10.0 * (c[0] ** 2 - 1.0) ** 2 + c[0]
@@ -1134,8 +1135,18 @@ def test_likelihood_ratio_pull_finds_a_deeper_minimum_than_the_stored_one(
     minimum = np.min(10.0 * (grid**2 - 1.0) ** 2 + grid)
     with caplog.at_level("WARNING", logger="smefit.fit_result"):
         pull = _likelihood_ratio_pull(monkeypatch, chi2, 1.0)
-    assert pull == pytest.approx(math.sqrt(10.0 - minimum), rel=1e-4)
+    assert pull == pytest.approx(-math.sqrt(10.0 - minimum), rel=1e-4)
     assert "above the minimum" in caplog.text
+
+
+@pytest.mark.parametrize("minimum", [-0.5, 0.5])
+def test_likelihood_ratio_pull_takes_the_sign_of_the_minimum(monkeypatch, minimum):
+    def chi2(c):
+        return 1.0 + ((c[0] - minimum) / 0.1) ** 2
+
+    assert _likelihood_ratio_pull(monkeypatch, chi2, minimum) == pytest.approx(
+        5.0 * np.sign(minimum), rel=1e-4
+    )
 
 
 def test_likelihood_ratio_pull_keeps_to_a_prior_that_stops_at_zero(monkeypatch):

@@ -916,10 +916,11 @@ class Fit:
     def pulls(
         self, pull_type: str, params: Sequence[str] | str | None = None
     ) -> Dict[str, Optional[Tuple[float, bool]]]:
-        """How many standard deviations zero lies from each coefficient's best fit.
+        """How many standard deviations each coefficient's best fit lies from zero.
 
         One quantity, several ways of measuring it: ``pull_type`` is a key of
         :data:`_PULL_TYPES`, and each type documents which fits it applies to.
+        A pull is signed.
 
         Parameters
         ----------
@@ -932,9 +933,10 @@ class Fit:
         Returns
         -------
         dict of str to (float, bool) or None
-            Per coefficient, the pull and whether it is only a lower bound on
-            the true one. None for a coefficient that has no pull of this
-            type; it keeps its place in the order.
+            Per coefficient, the signed pull and whether it only bounds the
+            true one: the true pull is at least as far from zero. None for a
+            coefficient that has no pull of this type; it keeps its place in
+            the order.
 
         Raises
         ------
@@ -952,14 +954,24 @@ class Fit:
     def _likelihood_ratio_pulls(
         self, params: Sequence[str] | str | None
     ) -> Dict[str, Optional[Tuple[float, bool]]]:
-        r"""The ``likelihood_ratio`` pull type: :math:`\sqrt{\chi^2(0) - \chi^2_{\min}}`.
+        r"""The ``likelihood_ratio`` pull type:
+        :math:`\mathrm{sign}(\hat c_i)\sqrt{\chi^2(0) - \chi^2_{\min}}`.
 
         Each comparison uses the one-parameter likelihood that fitted the
         coefficient, so it applies to a saved set of individual fits or a fit
-        with one free coefficient. For a joint fit with several free
-        coefficients the stored best fit alone does not give a separate
-        likelihood improvement per coefficient. The likelihood is rebuilt from
-        the fit's input files; no posterior samples are needed.
+        with one free coefficient. The pull is therefore that of a model in
+        which only this coefficient is switched on, every other one held at
+        its fixed value. For a joint fit with several free coefficients the
+        stored best fit alone does not give a separate likelihood improvement
+        per coefficient. The likelihood is rebuilt from the fit's input files;
+        no posterior samples are needed.
+
+        Reading :math:`\sqrt{\Delta\chi^2}` as Gaussian standard deviations
+        is exact when :math:`\chi^2` is quadratic in the coefficient, as it is
+        with linear EFT corrections (RGE running included, since it is linear
+        too) and Gaussian external likelihoods. With ``use_quad`` it is not,
+        and the conversion, the asymptotic one-degree-of-freedom one, is only
+        approximate.
 
         :math:`\chi^2_{\min}` is the minimum of the rebuilt likelihood, not its
         value at the stored best fit: a sampler stores its best *sample*, which
@@ -972,9 +984,12 @@ class Fit:
         ``_BEST_FIT_CHI2_TOLERANCE`` below the stored best fit, as it does when
         the stored point is not at the minimum the sampler should have found.
 
+        :math:`\hat c_i` is where the minimum lies, so the sign follows the
+        minimum the pull is measured from, not the stored point.
+
         The null sets the coefficient to zero, including when its starting
         value was nonzero. Fixed values and expression constraints apply
-        throughout. The pull is never a lower bound.
+        throughout. The pull is never a bound only.
         """
         from smefit.api import smefitAPI
 
@@ -1024,7 +1039,7 @@ class Fit:
                     f"Fit '{self.fit_name}' has a non-finite best-fit value for "
                     f"'{name}'."
                 )
-            at_zero, at_best, minimum = _chi2_at_zero_best_and_minimum(
+            at_zero, at_best, (minimum, location) = _chi2_at_zero_best_and_minimum(
                 chi2, best_value, prior_bounds.get(name)
             )
             if not (np.isfinite(at_zero) and np.isfinite(at_best)):
@@ -1043,7 +1058,9 @@ class Fit:
                     at_best - minimum,
                     minimum,
                 )
-            pulls[name] = (float(np.sqrt(at_zero - minimum)), False)
+            # + 0.0 turns the -0.0 of a minimum at zero into 0.0
+            pull = float(np.sign(location) * np.sqrt(at_zero - minimum)) + 0.0
+            pulls[name] = (pull, False)
         return pulls
 
     @cached_property
@@ -1347,8 +1364,9 @@ _BEST_FIT_CHI2_TOLERANCE = 1.0
 
 def _chi2_at_zero_best_and_minimum(
     chi2: Callable, best_value: float, bounds: Bounds
-) -> Tuple[float, float, float]:
-    """A one-coefficient ``chi2`` at zero, at ``best_value``, and its minimum.
+) -> Tuple[float, float, Tuple[float, float]]:
+    """A one-coefficient ``chi2`` at zero, at ``best_value``, and its minimum,
+    as ``(value, location)``.
 
     The minimum is searched with L-BFGS-B from both points, within ``bounds``
     (the coefficient's support, ``(low, high)`` with None for an open side, or
@@ -1363,9 +1381,11 @@ def _chi2_at_zero_best_and_minimum(
         value, grad = value_and_grad(jnp.asarray(x[0]))
         return float(value), np.atleast_1d(np.asarray(grad, dtype=float))
 
-    values = []
+    # (chi2, location) of every point evaluated: each start, and the minimum
+    # found from it
+    candidates = []
     for start in (0.0, best_value):
-        values.append(objective(np.array([start]))[0])
+        candidates.append((objective(np.array([start]))[0], start))
         found = scipy.optimize.minimize(
             objective,
             np.array([start]),
@@ -1373,9 +1393,13 @@ def _chi2_at_zero_best_and_minimum(
             method="L-BFGS-B",
             bounds=[bounds or (None, None)],
         )
-        values.append(float(found.fun))
-    at_zero, at_best = values[0], values[2]
-    minimum = min((v for v in values if np.isfinite(v)), default=float("nan"))
+        candidates.append((float(found.fun), float(found.x[0])))
+    at_zero, at_best = candidates[0][0], candidates[2][0]
+    minimum = min(
+        (c for c in candidates if np.isfinite(c[0])),
+        key=lambda c: c[0],
+        default=(float("nan"), float("nan")),
+    )
     return at_zero, at_best, minimum
 
 

@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from smefit import credible_intervals
-from smefit.fit_result import Fit, FitResult, FitResultGroup
+from smefit.fit_result import Fit, FitResult, FitResultGroup, pull_settings
 
 if TYPE_CHECKING:
     from smefit.pca import PCA
@@ -1013,6 +1013,184 @@ def test_group_samples_is_none_when_no_fit_kept_any():
     result = _make_result(free=("OpA",), samples=None)
 
     assert FitResultGroup([result]).samples is None
+
+
+@pytest.mark.parametrize("individual", [False, True])
+def test_likelihood_ratio_pulls_use_the_original_one_parameter_model(
+    fixtures_data_path, fixtures_theory_path, individual
+):
+    # OpB contributes 0.5 units along OpA to the full likelihood. Individual
+    # fits drop an expression that does not depend on the target coefficient.
+    # OpA's starting point is deliberately far from the zero null.
+    runcard = {
+        "data_path": str(fixtures_data_path),
+        "theory_path": str(fixtures_theory_path),
+        "datasets": [{"name": "TESTDATA", "order": "NLO"}],
+        "coefficients": {
+            "Const": {"free": False, "value": 1.0},
+            "OpA": {"baseline_value": 6.0},
+            "OpB": {"free": False, "vars": ["Const"], "expr": "Const"},
+        },
+    }
+    shift = 9.0 if individual else 9.5
+    result = _make_result(free=["OpA"], best_fit={"OpA": -shift}, samples=None)
+    fit = Fit(
+        FitResultGroup([result]) if individual else result, "test", fit_runcard=runcard
+    )
+    # In TESTDATA the errors divided by the bin index are constant, with
+    # independent stat and UNCORR pieces and a single shared CORR piece.
+    sigma = math.sqrt((0.1**2 + 0.05**2) / 3 + 0.02**2)
+    # The best fit is negative, and so is the pull.
+    assert fit.pulls("likelihood_ratio", ["OpA"]) == {
+        "OpA": (pytest.approx(-shift / sigma, rel=1e-4), False)
+    }
+
+
+@pytest.mark.parametrize(
+    ("pull_types", "expected"),
+    [
+        (None, ["likelihood_ratio"]),
+        # as an action argument, plot_coefficient_pulls(pull_types="...")
+        ("likelihood_ratio", ["likelihood_ratio"]),
+        (("b", "a"), ["b", "a"]),
+    ],
+)
+def test_pull_settings(pull_types, expected):
+    assert pull_settings(pull_types) == expected
+
+
+def test_pull_settings_rejects_an_empty_list():
+    with pytest.raises(ValueError, match="pull_types is empty"):
+        pull_settings([])
+
+
+def test_pulls_refuse_an_unknown_pull_type():
+    with pytest.raises(ValueError, match="Unknown pull_type 'lr'"):
+        Fit(_make_result(free=["OpA"]), "single").pulls("lr")
+
+
+def test_likelihood_ratio_pulls_refuse_a_different_basis():
+    fit = Fit(
+        _make_result(free=["PC1"]),
+        "rotated",
+        fit_runcard={"coefficients": {"OpA": {}}},
+    )
+    with pytest.raises(ValueError, match=r"rotated.*PC1.*OpA"):
+        fit.pulls("likelihood_ratio", ["PC1"])
+
+
+def test_likelihood_ratio_pulls_refuse_a_fit_without_free_coefficients():
+    fit = Fit(FitResultGroup([]), "empty", fit_runcard={"coefficients": {}})
+    with pytest.raises(ValueError, match="no free coefficients"):
+        fit.pulls("likelihood_ratio")
+
+
+def test_likelihood_ratio_pulls_refuse_a_bayesian_update():
+    fit = Fit(
+        _make_result(free=["OpA"]),
+        "update",
+        fit_runcard={"coefficients": {"OpA": {}}, "bayesian_update": {"fit": "prev"}},
+    )
+    with pytest.raises(ValueError, match="Bayesian update"):
+        fit.pulls("likelihood_ratio")
+
+
+def _likelihood_ratio_pull(monkeypatch, chi2, best_value, prior_specs=None):
+    """The likelihood-ratio pull of OpA in a one-coefficient fit whose stored
+    best fit is ``best_value`` and whose likelihood is ``chi2``."""
+    from smefit.api import smefitAPI
+
+    monkeypatch.setattr(smefitAPI, "chi2", lambda **kwargs: chi2)
+    result = _make_result(free=["OpA"], best_fit={"OpA": best_value})
+    result.prior_specs = prior_specs
+    fit = Fit(result, "single", fit_runcard={"coefficients": {"OpA": {}}})
+    ((pull, is_lower_bound),) = fit.pulls("likelihood_ratio", ["OpA"]).values()
+    assert not is_lower_bound
+    return pull
+
+
+def test_likelihood_ratio_pull_is_zero_when_a_sampled_best_fit_misses_a_minimum_at_zero(
+    monkeypatch,
+):
+    """A sampler stores its best sample, not the minimum: with the minimum at
+    zero, chi2 at the stored point is above chi2 at zero. That is a zero pull,
+    not an error."""
+
+    def chi2(c):
+        return 1.0 + (c[0] / 0.1) ** 2
+
+    assert _likelihood_ratio_pull(monkeypatch, chi2, 0.01) == pytest.approx(
+        0.0, abs=1e-3
+    )
+
+
+def test_likelihood_ratio_pull_is_taken_from_the_minimum_not_the_stored_best_fit(
+    monkeypatch, caplog
+):
+    # Minimum at 0.5 with width 0.1: a 5 sigma pull. The stored point, 0.48,
+    # lies 0.04 above the minimum in chi2, which would give 4.996.
+    def chi2(c):
+        return 1.0 + ((c[0] - 0.5) / 0.1) ** 2
+
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        pull = _likelihood_ratio_pull(monkeypatch, chi2, 0.48)
+    assert pull == pytest.approx(5.0, rel=1e-4)
+    # Sampling noise, well below one unit of chi2: nothing to warn about.
+    assert not caplog.records
+
+
+def test_likelihood_ratio_pull_finds_a_deeper_minimum_than_the_stored_one(
+    monkeypatch, caplog
+):
+    """Two minima, near -1 and +1, the one at -1 deeper by about 2: a stored
+    best fit in the shallower one still gives the pull of the deeper, sign
+    included, and the report says the stored point is not at the minimum."""
+
+    def chi2(c):
+        return 10.0 * (c[0] ** 2 - 1.0) ** 2 + c[0]
+
+    grid = np.linspace(-2.0, 2.0, 400_001)
+    minimum = np.min(10.0 * (grid**2 - 1.0) ** 2 + grid)
+    with caplog.at_level("WARNING", logger="smefit.fit_result"):
+        pull = _likelihood_ratio_pull(monkeypatch, chi2, 1.0)
+    assert pull == pytest.approx(-math.sqrt(10.0 - minimum), rel=1e-4)
+    assert "above the minimum" in caplog.text
+
+
+@pytest.mark.parametrize("minimum", [-0.5, 0.5])
+def test_likelihood_ratio_pull_takes_the_sign_of_the_minimum(monkeypatch, minimum):
+    def chi2(c):
+        return 1.0 + ((c[0] - minimum) / 0.1) ** 2
+
+    assert _likelihood_ratio_pull(monkeypatch, chi2, minimum) == pytest.approx(
+        5.0 * np.sign(minimum), rel=1e-4
+    )
+
+
+def test_likelihood_ratio_pull_keeps_to_a_prior_that_stops_at_zero(monkeypatch):
+    """The data prefer a negative coefficient, which the prior forbids: the
+    fit's best fit is zero, and so is its pull."""
+
+    def chi2(c):
+        return 1.0 + ((c[0] + 0.5) / 0.1) ** 2
+
+    prior = {"OpA": {"dist": "uniform", "low": 0.0, "high": 1.0}}
+    assert _likelihood_ratio_pull(monkeypatch, chi2, 0.001, prior) == pytest.approx(
+        0.0, abs=1e-3
+    )
+
+
+def test_likelihood_ratio_pulls_refuse_a_non_finite_chi2(monkeypatch):
+    def chi2(c):
+        return jnp.nan * c[0]
+
+    with pytest.raises(ValueError, match="non-finite chi2"):
+        _likelihood_ratio_pull(monkeypatch, chi2, 0.5)
+
+
+def test_likelihood_ratio_pulls_refuse_a_non_finite_best_fit(monkeypatch):
+    with pytest.raises(ValueError, match="non-finite best-fit value"):
+        _likelihood_ratio_pull(monkeypatch, lambda c: c[0] ** 2, float("nan"))
 
 
 # ---------------------------------------------------------------------------

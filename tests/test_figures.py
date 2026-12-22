@@ -36,6 +36,7 @@ from smefit.figures import (
     plot_chi2_scan,
     plot_coefficient_bounds,
     plot_coefficient_bounds_comparison,
+    plot_coefficient_pulls,
     plot_data_theory_comparison,
     plot_fisher_diagonals_heatmap,
     plot_global_information_heatmap,
@@ -532,6 +533,131 @@ def test_plot_posterior_correlations_skips_a_coefficient_this_fit_lacks():
 
     ax = fig.axes[0]
     assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA"]
+
+
+@pytest.mark.parametrize("individual", [True, False])
+def test_plot_coefficient_pulls_from_saved_fit(
+    tmp_path, fixtures_data_path, fixtures_theory_path, individual
+):
+    """Resolve and run the report action for a fit saved without samples."""
+    import yaml
+    from reportengine import namespaces
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    names = ["OpA", "OpB"] if individual else ["OpA"]
+    action = "run_individual_ultranest_fits" if individual else "run_ultranest_fit"
+    # OpB's prior stops at zero, while the data prefer it negative.
+    priors = {"OpB": {"dist": "uniform", "low": 0.0, "high": 30.0}}
+    runcard = {
+        "actions_": [action],
+        "datasets": [{"name": "TESTDATA", "order": "NLO"}],
+        "data_path": str(fixtures_data_path),
+        "theory_path": str(fixtures_theory_path),
+        "use_t0": False,
+        "use_theory_covmat": False,
+        "coefficients": {
+            name: {"free": True, **({"prior": priors[name]} if name in priors else {})}
+            for name in names
+        },
+    }
+    # At -9, OpA closes the entire TESTDATA residual: its pull is all of
+    # chi2(0), negative like its best fit. OpB would need -18, outside its
+    # prior: its best fit, and its pull, are zero.
+    chi2_zero = float(smefitAPI.chi2(**runcard)(jnp.zeros(len(names))))
+    expected = {"OpA": -np.sqrt(chi2_zero), "OpB": 0.0}
+    best_fit = {"OpA": -9.0, "OpB": 0.0}
+    results = [
+        FitResult(
+            [name],
+            {name: best_fit[name]},
+            -0.5,
+            num_data=3,
+            prior_specs={name: priors[name]} if name in priors else None,
+        )
+        for name in names
+    ]
+    folder = tmp_path / "my_fit"
+    (FitResultGroup(results) if individual else results[0]).write(folder)
+    (folder / "input").mkdir()
+    (folder / "input" / "runcard.yaml").write_text(yaml.safe_dump(runcard))
+
+    report = {
+        "fits": [{"name": folder.name, "path": str(tmp_path), "label": "My fit"}],
+        "params_to_plot": ["OpB", "OpOther", "OpA"],
+        "pull_types": "likelihood_ratio",
+        "latex_labels": {name: "$c$" for name in names},
+    }
+    config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
+    target = "plot_coefficient_pulls"
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget(target, ("fits",), (), ())],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
+    builder.execute_sequential()
+
+    ((fig, suffix),) = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    assert suffix == "likelihood_ratio"
+    ax = fig.axes[0]
+    assert ax.get_title() == "My fit"
+    assert ax.get_xlabel() == r"Pull ($\sigma$, likelihood ratio)"
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["$c$"] * len(names)
+    # Equal LaTeX labels must still occupy separate rows in requested order.
+    assert ax.yaxis_inverted()
+    bars = sorted(ax.containers[0], key=lambda bar: bar.get_y())
+    assert len({bar.get_y() for bar in bars}) == len(names)
+    assert [bar.get_width() for bar in bars] == pytest.approx(
+        [expected[name] for name in reversed(names)], abs=1e-3
+    )
+
+
+def test_plot_coefficient_pulls_draws_one_figure_per_pull_type(monkeypatch):
+    from smefit import fit_result
+
+    def fake(fit, params):
+        return {"OpA": (2.5, True), "OpB": (-3.0, True), "OpZZ": None}
+
+    monkeypatch.setitem(fit_result._PULL_TYPES, "fake", fit_result.PullType("F", fake))
+    monkeypatch.setitem(fit_result._PULL_TYPES, "other", fit_result.PullType("O", fake))
+    figures = list(
+        plot_coefficient_pulls(_fit(), latex_label=_plain, pull_types=["other", "fake"])
+    )
+    assert [suffix for _, suffix in figures] == ["other", "fake"]
+    ax = figures[1][0].axes[0]
+    assert ax.get_xlabel() == r"Pull ($\sigma$, F)"
+    # A bound is marked on the side the pull points to, and a coefficient
+    # with no pull keeps its row.
+    assert [t.get_text() for t in ax.texts] == ["$>$ 2.50", "$<$ $-$3.00", "n/a"]
+    assert [bar.get_width() for bar in ax.containers[0]] == [2.5, -3.0, 0.0]
+    # Symmetric about zero, with room beyond the longest bar on either side.
+    low, high = ax.get_xlim()
+    assert low == -high and high > 3.0
+
+
+@pytest.mark.parametrize(
+    ("pull", "label"),
+    [
+        ((1.234, False), "1.23"),
+        ((-1.234, False), "$-$1.23"),
+        # a pull at zero up to the minimiser's noise is not written -0.00
+        ((-0.001, False), "0.00"),
+        (None, "n/a"),
+    ],
+)
+def test_pull_label(pull, label):
+    from smefit.figures import _pull_label
+
+    assert _pull_label(pull) == label
+
+
+def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested():
+    with pytest.raises(ValueError, match="one-parameter fits"):
+        list(plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA"))
 
 
 # ---------------------------------------------------------------------------

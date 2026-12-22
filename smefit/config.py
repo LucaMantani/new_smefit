@@ -34,6 +34,7 @@ from smefit.credible_intervals import _INTERVAL_TYPES
 from smefit.external_chi2 import load_external_chi2
 from smefit.fisher import _fisher_in_pca_basis
 from smefit.fit_result import (
+    _PULL_TYPES,
     CONTOUR_STYLES,
     Fit,
     _fit_in_pca_basis,
@@ -1382,6 +1383,27 @@ class smefitConfig(Config):
                 raise ConfigError(
                     f"Unknown interval_type {interval_type!r}; expected one "
                     f"of {sorted(_INTERVAL_TYPES)}."
+                )
+        return list(types)
+
+    def parse_pull_types(self, pull_types: str | list) -> list:
+        """How a report's pull plots measure how far zero lies from a best fit.
+
+        A single name or a list of them, from the registry :meth:`Fit.pulls`
+        accepts: ``likelihood_ratio`` (one-parameter fits, from the rebuilt
+        likelihood). Every pull routine taking the key draws one figure per
+        type. Presentation, not a property of any fit, so it is a top-level key
+        read by every routine alike; when it is absent the routines default to
+        ``likelihood_ratio``.
+        """
+        types = [pull_types] if isinstance(pull_types, str) else pull_types
+        if not types:
+            raise ConfigError("pull_types is empty: give at least one type.")
+        for pull_type in types:
+            if pull_type not in _PULL_TYPES:
+                raise ConfigError(
+                    f"Unknown pull_type {pull_type!r}; expected one "
+                    f"of {sorted(_PULL_TYPES)}."
                 )
         return list(types)
 

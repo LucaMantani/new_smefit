@@ -36,6 +36,7 @@ from functools import cached_property
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
     Dict,
     List,
     Mapping,
@@ -45,9 +46,11 @@ from typing import (
     Union,
 )
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
+import scipy.optimize
 import yaml
 from reportengine.configparser import ExplicitNode
 from rich import box
@@ -57,6 +60,7 @@ from rich.table import Table
 from smefit.credible_intervals import _INTERVAL_TYPES, Bounds
 from smefit.input_manifest import InputManifest
 from smefit.pca import PCA
+from smefit.plot_utils import select_params
 from smefit.priors import build_dist
 from smefit.whitening import WhitenTransform
 
@@ -910,6 +914,156 @@ class Fit:
                 lines,
             )
 
+    def pulls(
+        self, pull_type: str, params: Sequence[str] | str | None = None
+    ) -> Dict[str, Optional[Tuple[float, bool]]]:
+        """How many standard deviations each coefficient's best fit lies from zero.
+
+        One quantity, several ways of measuring it: ``pull_type`` is a key of
+        :data:`_PULL_TYPES`, and each type documents which fits it applies to.
+        A pull is signed.
+
+        Parameters
+        ----------
+        pull_type : str
+            A key of :data:`_PULL_TYPES`, e.g. ``"likelihood_ratio"``.
+        params : list of str or str, optional
+            These coefficients, in this order, as ``params_to_plot`` selects
+            them. Every coefficient the pull type applies to by default.
+
+        Returns
+        -------
+        dict of str to (float, bool) or None
+            Per coefficient, the signed pull and whether it only bounds the
+            true one: the true pull is at least as far from zero. None for a
+            coefficient that has no pull of this type; it keeps its place in
+            the order.
+
+        Raises
+        ------
+        ValueError
+            For an unknown ``pull_type``, or a fit the type cannot be computed
+            for.
+        """
+        if pull_type not in _PULL_TYPES:
+            raise ValueError(
+                f"Unknown pull_type {pull_type!r}; expected one of "
+                f"{sorted(_PULL_TYPES)}."
+            )
+        return _PULL_TYPES[pull_type].compute(self, params)
+
+    def _likelihood_ratio_pulls(
+        self, params: Sequence[str] | str | None
+    ) -> Dict[str, Optional[Tuple[float, bool]]]:
+        r"""The ``likelihood_ratio`` pull type:
+        :math:`\mathrm{sign}(\hat c_i)\sqrt{\chi^2(0) - \chi^2_{\min}}`.
+
+        Each comparison uses the one-parameter likelihood that fitted the
+        coefficient, so it applies to a saved set of individual fits or a fit
+        with one free coefficient. The pull is therefore that of a model in
+        which only this coefficient is switched on, every other one held at
+        its fixed value. For a joint fit with several free coefficients the
+        stored best fit alone does not give a separate likelihood improvement
+        per coefficient. The likelihood is rebuilt from the fit's input files;
+        no posterior samples are needed.
+
+        Reading :math:`\sqrt{\Delta\chi^2}` as Gaussian standard deviations
+        is exact when :math:`\chi^2` is quadratic in the coefficient, as it is
+        with linear EFT corrections (RGE running included, since it is linear
+        too) and Gaussian external likelihoods. With ``use_quad`` it is not,
+        and the conversion, the asymptotic one-degree-of-freedom one, is only
+        approximate.
+
+        :math:`\chi^2_{\min}` is the minimum of the rebuilt likelihood, not its
+        value at the stored best fit: a sampler stores its best *sample*, which
+        sits above the minimum by an amount of the order of the sampling noise.
+        Near a minimum at zero that alone would put zero below the stored best
+        fit. The minimum is searched from both the stored best fit and zero,
+        within the coefficient's support when its prior stops at zero, so
+        :math:`\chi^2_{\min} \le \chi^2(0)` and the pull is never imaginary. A
+        warning says when the minimum lies more than
+        ``_BEST_FIT_CHI2_TOLERANCE`` below the stored best fit, as it does when
+        the stored point is not at the minimum the sampler should have found.
+
+        :math:`\hat c_i` is where the minimum lies, so the sign follows the
+        minimum the pull is measured from, not the stored point.
+
+        The null sets the coefficient to zero, including when its starting
+        value was nonzero. Fixed values and expression constraints apply
+        throughout. The pull is never a bound only.
+        """
+        from smefit.api import smefitAPI
+
+        result = self.fit_results
+        if isinstance(result, FitResult) and result.n_free != 1:
+            raise ValueError(
+                f"Fit '{self.fit_name}' has {result.n_free} jointly fitted "
+                "coefficients. Likelihood-ratio pulls require one-parameter fits."
+            )
+        if self.setting("bayesian_update") is not None:
+            raise ValueError(
+                f"Fit '{self.fit_name}' is a Bayesian update, so its pulls cannot be "
+                "computed. A pull compares chi2 at zero and at the best fit of the "
+                "same likelihood. The best fit of this update was set by the old and "
+                "new data, but the reconstructed chi2 only contains the new data."
+            )
+        names = select_params(result.free_parameters, params, context=self.fit_name)
+        if not names:
+            raise ValueError(f"Fit '{self.fit_name}' has no free coefficients.")
+        runcard = self.rebuild_runcard()
+        configured_names = smefitAPI.coefficients(**runcard).free_names
+        if set(result.free_parameters) != set(configured_names):
+            raise ValueError(
+                f"Fit '{self.fit_name}' stores free coefficients {result.free_parameters}, "
+                f"but its likelihood uses {configured_names}. Likelihood-ratio pulls "
+                "require coefficients in the fitted basis."
+            )
+        if isinstance(result, FitResultGroup):
+            # One likelihood per free coefficient, in the configured order. They
+            # share the data and covariance, so building those not asked for is
+            # cheap.
+            individual_chi2s = dict(
+                zip(
+                    configured_names, smefitAPI.individual_chi2s(**runcard), strict=True
+                )
+            )
+            likelihoods = [individual_chi2s[name] for name in names]
+        else:
+            likelihoods = [smefitAPI.chi2(**runcard)]
+
+        prior_bounds = _prior_bounds(result)
+        pulls: Dict[str, Optional[Tuple[float, bool]]] = {}
+        for name, chi2 in zip(names, likelihoods, strict=True):
+            best_value = result.best_fit_point[name]
+            if not np.isfinite(best_value):
+                raise ValueError(
+                    f"Fit '{self.fit_name}' has a non-finite best-fit value for "
+                    f"'{name}'."
+                )
+            at_zero, at_best, (minimum, location) = _chi2_at_zero_best_and_minimum(
+                chi2, best_value, prior_bounds.get(name)
+            )
+            if not (np.isfinite(at_zero) and np.isfinite(at_best)):
+                raise ValueError(
+                    f"Fit '{self.fit_name}' has a non-finite chi2 for '{name}' at "
+                    "zero or at the best fit."
+                )
+            if at_best - minimum > _BEST_FIT_CHI2_TOLERANCE:
+                log.warning(
+                    "For '%s' in fit '%s', chi2 at the stored best fit (%g) lies "
+                    "%g above the minimum of its likelihood (%g): the pull is "
+                    "taken from the minimum.",
+                    name,
+                    self.fit_name,
+                    at_best,
+                    at_best - minimum,
+                    minimum,
+                )
+            # + 0.0 turns the -0.0 of a minimum at zero into 0.0
+            pull = float(np.sign(location) * np.sqrt(at_zero - minimum)) + 0.0
+            pulls[name] = (pull, False)
+        return pulls
+
     @cached_property
     def _fit_action(self) -> Dict:
         """What the fit action the runcard ran says about this fit.
@@ -1154,6 +1308,100 @@ if TYPE_CHECKING:
     FitNode: TypeAlias = Fit
 else:
     FitNode = Fit | ExplicitNode
+
+
+# ---------------------------------------------------------------------------
+# Pulls: how many standard deviations zero lies from the best fit
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PullType:
+    """One way of measuring a pull, an entry of :data:`_PULL_TYPES`.
+
+    Attributes
+    ----------
+    label : str
+        How a plot names it, inside ``Pull ($\\sigma$, <label>)``; plain text,
+        safe under usetex.
+    compute : callable
+        ``(fit, params) -> {name: (pull, is_lower_bound) | None}``, the
+        contract of :meth:`Fit.pulls`.
+    """
+
+    label: str
+    compute: Callable[
+        [Fit, Union[Sequence[str], str, None]],
+        Dict[str, Optional[Tuple[float, bool]]],
+    ]
+
+
+# The pull types Fit.pulls and the pull_types runcard key accept.
+_PULL_TYPES: Dict[str, PullType] = {
+    "likelihood_ratio": PullType("likelihood ratio", Fit._likelihood_ratio_pulls),
+}
+# What a report plots when the runcard does not say.
+_DEFAULT_PULL_TYPES: List[str] = ["likelihood_ratio"]
+
+
+def pull_settings(pull_types: Union[str, Sequence[str], None]) -> List[str]:
+    """The ``pull_types`` a report routine was given, as the list it plots:
+    a single name is a one-element list, :data:`_DEFAULT_PULL_TYPES` when None.
+    """
+    if pull_types is None:
+        return list(_DEFAULT_PULL_TYPES)
+    if isinstance(pull_types, str):
+        return [pull_types]
+    if not pull_types:
+        raise ValueError("pull_types is empty: give at least one type.")
+    return list(pull_types)
+
+
+# How far above the minimum of its likelihood, in units of chi2, a stored best
+# fit may lie before Fit._likelihood_ratio_pulls says so. One unit is one
+# standard deviation for one coefficient: well beyond a sampler's noise.
+_BEST_FIT_CHI2_TOLERANCE = 1.0
+
+
+def _chi2_at_zero_best_and_minimum(
+    chi2: Callable, best_value: float, bounds: Bounds
+) -> Tuple[float, float, Tuple[float, float]]:
+    """A one-coefficient ``chi2`` at zero, at ``best_value``, and its minimum,
+    as ``(value, location)``.
+
+    The minimum is searched with L-BFGS-B from both points, within ``bounds``
+    (the coefficient's support, ``(low, high)`` with None for an open side, or
+    None). It is the lowest value found, the two starting points included, so
+    it is never above either of them. Two starts, because a likelihood with
+    quadratic corrections can have two minima, and the stored best fit need
+    not sit in the deeper one.
+    """
+    value_and_grad = jax.jit(jax.value_and_grad(lambda c: chi2(jnp.reshape(c, (1,)))))
+
+    def objective(x: np.ndarray) -> Tuple[float, np.ndarray]:
+        value, grad = value_and_grad(jnp.asarray(x[0]))
+        return float(value), np.atleast_1d(np.asarray(grad, dtype=float))
+
+    # (chi2, location) of every point evaluated: each start, and the minimum
+    # found from it
+    candidates = []
+    for start in (0.0, best_value):
+        candidates.append((objective(np.array([start]))[0], start))
+        found = scipy.optimize.minimize(
+            objective,
+            np.array([start]),
+            jac=True,
+            method="L-BFGS-B",
+            bounds=[bounds or (None, None)],
+        )
+        candidates.append((float(found.fun), float(found.x[0])))
+    at_zero, at_best = candidates[0][0], candidates[2][0]
+    minimum = min(
+        (c for c in candidates if np.isfinite(c[0])),
+        key=lambda c: c[0],
+        default=(float("nan"), float("nan")),
+    )
+    return at_zero, at_best, minimum
 
 
 def _fit_in_pca_basis(unrotated_fit: Fit, pca: PCA) -> Fit:

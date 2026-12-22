@@ -388,6 +388,21 @@ Validation errors raised while parsing:
 
 - noise must be 'L0' or 'L1'
 
+### `pull_types`
+
+How a report's pull plots measure how far zero lies from a best fit.
+
+A single name or a list of them, from the registry :meth:`Fit.pulls`
+accepts: ``likelihood_ratio`` (one-parameter fits, from the rebuilt
+likelihood). Every pull routine taking the key draws one figure per
+type. Presentation, not a property of any fit, so it is a top-level key
+read by every routine alike; when it is absent the routines default to
+``likelihood_ratio``.
+
+Validation errors raised while parsing:
+
+- pull_types is empty: give at least one type.
+
 ### `rge`
 
 Parse and validate RGE settings.

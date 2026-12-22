@@ -57,6 +57,7 @@
     "datasets_chi2_comparison_table",
     "plot_coefficient_bounds",
     "plot_coefficient_bounds_comparison",
+    "plot_coefficient_pulls",
     "plot_mass_reach",
     "plot_mass_reach_comparison",
     "plot_posterior_contours",
@@ -306,6 +307,10 @@
         "seed"
       ]
     },
+    "pull_types": {
+      "defaults": {},
+      "known_keys": null
+    },
     "rge": {
       "defaults": {
         "obs_scale": "'dynamic'",
@@ -392,6 +397,7 @@
     "params_to_plot",
     "pca_settings",
     "pseudodata_settings",
+    "pull_types",
     "rescale_bounds",
     "rge",
     "round_val",

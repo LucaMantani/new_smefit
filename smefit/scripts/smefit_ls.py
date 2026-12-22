@@ -1,7 +1,8 @@
 """
 List resources available on the SMEFiT server.
 
-    smefit_ls [RESOURCE_TYPE] [--server public|private] [--project NAME]
+    smefit_ls [RESOURCE_TYPE] [-s public|private] [-p [NAME]] [-u NAME] [-g PATTERN]
+              [-n N] [-t TYPE] [-c] [-l]
 
 RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: registry).
   fit/report  – lists available resources of that type.
@@ -9,10 +10,23 @@ RESOURCE_TYPE must be one of: fit, report, rge, registry, misc, bin (default: re
   registry    – displays the full registry with all tracked metadata.
   misc        – lists contents of misc/ with metadata from registry_misc.json.
   bin         – lists trashed resources with deletion metadata from bin/registry_bin.json.
-                Use --type {fit,report,misc} to filter by resource type.
+                Use -t/--type {fit,report,misc} to filter by resource type.
 
-Use --project NAME to restrict the output to resources belonging to that project.
-If the name does not match any known project, an interactive list is shown instead.
+Use -p/--project NAME to restrict the output to resources belonging to that project.
+Use -p alone, or a name that does not match any known project, to choose
+one from an interactive list instead. Not available for misc and bin, which
+have no projects.
+
+Use -u/--user NAME to show only resources uploaded by NAME (in the bin: deleted
+by NAME), ignoring case.
+
+Use -g/--grep PATTERN to show only resources whose name contains PATTERN
+(case-insensitive).
+
+Resources are listed by name. Use -n/--last N to list the N most recent instead,
+newest first (N per table when several are shown).
+
+Comments are hidden by default; use -c/--comments to show them.
 
 The server is auto-detected: private if credentials are configured, else public.
 """
@@ -110,8 +124,8 @@ def _table(title: str, headers: list, plain_rows: list, colored_rows: list) -> N
 # ---------------------------------------------------------------------------
 
 
-def _fit_rows(fits: dict):
-    has_comment = any(m.get("comment") for m in fits.values())
+def _fit_rows(fits: dict, show_comments: bool = False):
+    has_comment = show_comments and any(m.get("comment") for m in fits.values())
     has_project = any(m.get("project") for m in fits.values())
     headers = ["Name", "Date", "RGE", "Uploaded by"]
     if has_project:
@@ -120,7 +134,7 @@ def _fit_rows(fits: dict):
         headers.append("Comment")
 
     plain, colored = [], []
-    for name, meta in sorted(fits.items()):
+    for name, meta in fits.items():
         date = meta.get("created_at", "")[:10]
         rge_val = meta.get("has_rge", False)
         rge_str = "yes" if rge_val else "no"
@@ -141,8 +155,8 @@ def _fit_rows(fits: dict):
     return headers, plain, colored
 
 
-def _report_rows(reports: dict):
-    has_comment = any(m.get("comment") for m in reports.values())
+def _report_rows(reports: dict, show_comments: bool = False):
+    has_comment = show_comments and any(m.get("comment") for m in reports.values())
     has_project = any(m.get("project") for m in reports.values())
     headers = ["Name", "Date", "Uploaded by"]
     if has_project:
@@ -151,7 +165,7 @@ def _report_rows(reports: dict):
         headers.append("Comment")
 
     plain, colored = [], []
-    for name, meta in sorted(reports.items()):
+    for name, meta in reports.items():
         date = meta.get("created_at", "")[:10]
         uploader = meta.get("uploaded_by") or ""
         p = [name, date, uploader]
@@ -170,14 +184,16 @@ def _report_rows(reports: dict):
     return headers, plain, colored
 
 
-def _misc_rows(entries: list, misc_reg: dict):
-    has_comment = any(misc_reg.get(e, {}).get("comment") for e in entries)
+def _misc_rows(entries: list, misc_reg: dict, show_comments: bool = False):
+    has_comment = show_comments and any(
+        misc_reg.get(e, {}).get("comment") for e in entries
+    )
     headers = ["Path", "Date", "Uploaded by"]
     if has_comment:
         headers.append("Comment")
 
     plain, colored = [], []
-    for name in sorted(entries):
+    for name in entries:
         meta = misc_reg.get(name, {})
         date = meta.get("uploaded_at", "")[:10]
         uploader = meta.get("uploaded_by") or ""
@@ -197,14 +213,14 @@ def _misc_rows(entries: list, misc_reg: dict):
     return headers, plain, colored
 
 
-def _bin_rows(bin_reg: dict):
-    has_comment = any(e.get("comment") for e in bin_reg.values())
+def _bin_rows(bin_reg: dict, show_comments: bool = False):
+    has_comment = show_comments and any(e.get("comment") for e in bin_reg.values())
     headers = ["Type", "Name", "Deleted at", "Deleted by"]
     if has_comment:
         headers.append("Comment")
 
     plain, colored = [], []
-    for key, meta in sorted(bin_reg.items()):
+    for key, meta in bin_reg.items():
         rtype = meta.get("resource_type", "")
         rname = meta.get("resource_name", key)
         date = meta.get("deleted_at", "")[:10]
@@ -226,9 +242,60 @@ def _bin_rows(bin_reg: dict):
     return headers, plain, colored
 
 
+def _matches(name: str, pattern: str | None) -> bool:
+    """True if *pattern* is None or occurs in *name*, ignoring case (-g/--grep)."""
+    return pattern is None or pattern.lower() in name.lower()
+
+
+def _by_user(meta: dict, user: str | None, key: str = "uploaded_by") -> bool:
+    """True if *user* is None or is the *key* of *meta*, ignoring case (-u/--user)."""
+    return user is None or (meta.get(key) or "").lower() == user.lower()
+
+
+def _select(entries: dict, last: int | None, date_key: str) -> dict:
+    """Order *entries* for display: by name, or with *last* the newest *last* first.
+
+    The row builders keep the order they are given, so this is the one place
+    listings are ordered. Entries without a *date_key* count as the oldest.
+    """
+    by_name = sorted(entries.items())
+    if last is None:
+        return dict(by_name)
+    newest = sorted(by_name, key=lambda item: item[1].get(date_key) or "", reverse=True)
+    return dict(newest[:last])
+
+
+def _filter_suffix(
+    project: str | None,
+    pattern: str | None,
+    last: int | None = None,
+    user: str | None = None,
+) -> str:
+    """Table-title suffix naming the active project, user, name and recency filters."""
+    suffix = f" [{project}]" if project else ""
+    if user is not None:
+        suffix += f" [by {user}]"
+    if pattern is not None:
+        suffix += f" [~{pattern}]"
+    if last is not None:
+        suffix += f" [newest {last}]"
+    return suffix
+
+
+def _positive_int(value: str) -> int:
+    """argparse type for -n/--last."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
+    return number
+
+
 # ---------------------------------------------------------------------------
 # Interactive project picker
 # ---------------------------------------------------------------------------
+
+# Value of --project when given without a name: choose from a list.
+_PICK_PROJECT = ""
 
 
 def _pick_project(projects: list) -> str | None:
@@ -263,10 +330,13 @@ def _resolve_project(downloader, requested: str) -> str | None:
     """Validate *requested* against the registry's project list.
 
     Returns the validated project name, or a user-chosen one if *requested* was
-    not found. Returns None if the user cancels the interactive picker.
+    not found or is _PICK_PROJECT (bare --project). Returns None if the user
+    cancels the interactive picker.
     """
     registry = downloader.get_registry()
     projects = sorted(registry.get("projects", []))
+    if requested == _PICK_PROJECT:
+        return _pick_project(projects)
     if requested in projects:
         return requested
     print(
@@ -300,18 +370,32 @@ def _main_local(args) -> None:
 
     resource_type = args.resource_type
     project_filter = args.project if hasattr(args, "project") else None
+    if project_filter == _PICK_PROJECT:
+        project_filter = _pick_project(sorted(registry.get("projects", [])))
+        if project_filter is None:
+            sys.exit(0)
 
     def _filter_fits(fits):
-        if project_filter is None:
-            return fits
-        return {k: v for k, v in fits.items() if v.get("project") == project_filter}
+        selected = {
+            k: v
+            for k, v in fits.items()
+            if _matches(k, args.grep)
+            and _by_user(v, args.user)
+            and (project_filter is None or v.get("project") == project_filter)
+        }
+        return _select(selected, args.last, "created_at")
 
     def _filter_reports(reports):
-        if project_filter is None:
-            return reports
-        return {k: v for k, v in reports.items() if v.get("project") == project_filter}
+        selected = {
+            k: v
+            for k, v in reports.items()
+            if _matches(k, args.grep)
+            and _by_user(v, args.user)
+            and (project_filter is None or v.get("project") == project_filter)
+        }
+        return _select(selected, args.last, "created_at")
 
-    title_suffix = f" [{project_filter}]" if project_filter else ""
+    title_suffix = _filter_suffix(project_filter, args.grep, args.last, args.user)
     print(f"\n  {_dim(str(local_results_dir / 'registry.json'))}")
 
     if resource_type in ("registry", "fit", "report", "rge"):
@@ -319,21 +403,31 @@ def _main_local(args) -> None:
         reports = _filter_reports(registry.get("reports", {}))
 
         if resource_type == "rge":
-            rge_fits = {k: v for k, v in fits.items() if v.get("has_rge")}
+            rge_fits = _filter_fits(
+                {k: v for k, v in registry.get("fits", {}).items() if v.get("has_rge")}
+            )
             _table(
                 f"Local fits with rge_matrix.pkl ({len(rge_fits)}){title_suffix}",
-                *_fit_rows(rge_fits),
+                *_fit_rows(rge_fits, args.comments),
             )
         elif resource_type == "fit":
-            _table(f"Local fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
+            _table(
+                f"Local fits ({len(fits)}){title_suffix}",
+                *_fit_rows(fits, args.comments),
+            )
         elif resource_type == "report":
             _table(
-                f"Local reports ({len(reports)}){title_suffix}", *_report_rows(reports)
+                f"Local reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
             )
         else:
-            _table(f"Local fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
             _table(
-                f"Local reports ({len(reports)}){title_suffix}", *_report_rows(reports)
+                f"Local fits ({len(fits)}){title_suffix}",
+                *_fit_rows(fits, args.comments),
+            )
+            _table(
+                f"Local reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
             )
             if not project_filter:
                 projects = sorted(registry.get("projects", []))
@@ -368,6 +462,7 @@ def main():
         help="Type of resource to list (default: registry).",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
@@ -377,12 +472,50 @@ def main():
         ),
     )
     parser.add_argument(
+        "-p",
         "--project",
+        nargs="?",
+        const=_PICK_PROJECT,
         default=None,
         metavar="NAME",
-        help="Restrict output to resources belonging to this project.",
+        help=(
+            "Restrict output to resources belonging to this project. "
+            "Without NAME, choose the project from a list."
+        ),
     )
     parser.add_argument(
+        "-u",
+        "--user",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Show only resources uploaded by NAME (in the bin: deleted by NAME), "
+            "ignoring case."
+        ),
+    )
+    parser.add_argument(
+        "-g",
+        "--grep",
+        default=None,
+        metavar="PATTERN",
+        help="Show only resources whose name contains PATTERN (case-insensitive).",
+    )
+    parser.add_argument(
+        "-n",
+        "--last",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="List the N most recent resources, newest first (N per table).",
+    )
+    parser.add_argument(
+        "-c",
+        "--comments",
+        action="store_true",
+        help="Show the Comment column (hidden by default).",
+    )
+    parser.add_argument(
+        "-t",
         "--type",
         choices=["fit", "report", "misc"],
         default=None,
@@ -391,6 +524,7 @@ def main():
         help="Filter bin output by resource type: fit, report, or misc (only with 'bin').",
     )
     parser.add_argument(
+        "-l",
         "--local",
         action="store_true",
         help=(
@@ -399,9 +533,15 @@ def main():
         ),
     )
     args = parser.parse_args()
+    if args.project is not None and args.resource_type in ("misc", "bin"):
+        parser.error(f"-p/--project does not apply to '{args.resource_type}'.")
 
     if args.local:
-        _main_local(args)
+        try:
+            _main_local(args)
+        except KeyboardInterrupt:
+            print("\nInterrupted by user.", file=sys.stderr)
+            sys.exit(1)
         return
 
     from smefit.server_utils import Downloader, ServerError
@@ -417,25 +557,36 @@ def main():
                 sys.exit(0)
 
         def _filter_fits(fits):
-            if project_filter is None:
-                return fits
-            return {k: v for k, v in fits.items() if v.get("project") == project_filter}
+            selected = {
+                k: v
+                for k, v in fits.items()
+                if _matches(k, args.grep)
+                and _by_user(v, args.user)
+                and (project_filter is None or v.get("project") == project_filter)
+            }
+            return _select(selected, args.last, "created_at")
 
         def _filter_reports(reports):
-            if project_filter is None:
-                return reports
-            return {
-                k: v for k, v in reports.items() if v.get("project") == project_filter
+            selected = {
+                k: v
+                for k, v in reports.items()
+                if _matches(k, args.grep)
+                and _by_user(v, args.user)
+                and (project_filter is None or v.get("project") == project_filter)
             }
+            return _select(selected, args.last, "created_at")
 
-        title_suffix = f" [{project_filter}]" if project_filter else ""
+        title_suffix = _filter_suffix(project_filter, args.grep, args.last, args.user)
 
         if args.resource_type == "registry":
             registry = downloader.get_registry()
             fits = _filter_fits(registry.get("fits", {}))
             reports = _filter_reports(registry.get("reports", {}))
-            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
-            _table(f"Reports ({len(reports)}){title_suffix}", *_report_rows(reports))
+            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
+            _table(
+                f"Reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
+            )
             if not project_filter:
                 projects = sorted(registry.get("projects", []))
                 print(f"\n  {_header(f'Projects ({len(projects)})')}")
@@ -453,7 +604,7 @@ def main():
             )
             _table(
                 f"Fits with rge_matrix.pkl ({len(rge_fits)}){title_suffix}",
-                *_fit_rows(rge_fits),
+                *_fit_rows(rge_fits, args.comments),
             )
             print()
 
@@ -463,23 +614,41 @@ def main():
             fits = _filter_fits(
                 {r: registry["fits"][r] for r in resources if r in registry["fits"]}
             )
-            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits))
-            if not project_filter:
-                for r in resources:
-                    if r not in registry["fits"]:
+            _table(f"Fits ({len(fits)}){title_suffix}", *_fit_rows(fits, args.comments))
+            if not project_filter and args.last is None and args.user is None:
+                for r in sorted(resources):
+                    if r not in registry["fits"] and _matches(r, args.grep):
                         print(f"  {_bold(r)}  {_dim('(not in registry)')}")
             print()
 
         elif args.resource_type == "report":
             registry = downloader.get_registry()
             reports = _filter_reports(registry.get("reports", {}))
-            _table(f"Reports ({len(reports)}){title_suffix}", *_report_rows(reports))
+            _table(
+                f"Reports ({len(reports)}){title_suffix}",
+                *_report_rows(reports, args.comments),
+            )
             print()
 
         elif args.resource_type == "misc":
-            entries = downloader.list_resources("misc")
             misc_reg = downloader.get_misc_registry()
-            _table(f"misc/ ({len(entries)} entries)", *_misc_rows(entries, misc_reg))
+            entries = list(
+                _select(
+                    {
+                        e: misc_reg.get(e, {})
+                        for e in downloader.list_resources("misc")
+                        if _matches(e, args.grep)
+                        and _by_user(misc_reg.get(e, {}), args.user)
+                    },
+                    args.last,
+                    "uploaded_at",
+                )
+            )
+            suffix = _filter_suffix(None, args.grep, args.last, args.user)
+            _table(
+                f"misc/ ({len(entries)} entries){suffix}",
+                *_misc_rows(entries, misc_reg, args.comments),
+            )
             print()
 
         elif args.resource_type == "bin":
@@ -490,8 +659,22 @@ def main():
                     for k, v in bin_reg.items()
                     if v.get("resource_type") == args.bin_type
                 }
+            bin_reg = _select(
+                {
+                    k: v
+                    for k, v in bin_reg.items()
+                    if _matches(v.get("resource_name", k), args.grep)
+                    and _by_user(v, args.user, "deleted_by")
+                },
+                args.last,
+                "deleted_at",
+            )
             type_suffix = f" [{args.bin_type}]" if args.bin_type else ""
-            _table(f"Bin ({len(bin_reg)} entries){type_suffix}", *_bin_rows(bin_reg))
+            type_suffix += _filter_suffix(None, args.grep, args.last, args.user)
+            _table(
+                f"Bin ({len(bin_reg)} entries){type_suffix}",
+                *_bin_rows(bin_reg, args.comments),
+            )
             print()
 
     except ServerError as e:

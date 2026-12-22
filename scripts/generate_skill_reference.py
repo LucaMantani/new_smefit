@@ -248,6 +248,9 @@ def collect_config_surface():
         method = getattr(smefitConfig, name)
         if not callable(method) or name not in method_asts:
             continue  # inherited reportengine machinery is not smefit surface
+        if name.split("_", 1)[1] in REPORTENGINE_KEYS:
+            continue  # nor is an override of it (parse_actions_): documented above
+
         doc = inspect.getdoc(method) or ""
         fn_ast = method_asts[name]
         # An @element_of parser is written in the singular (parse_fit) while the

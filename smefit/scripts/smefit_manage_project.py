@@ -29,12 +29,14 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,
         help="Server to operate on (auto-detected by default).",
     )
     parser.add_argument(
+        "-l",
         "--local",
         action="store_true",
         help="Operate on the local smefit_results/registry.json instead of the server.",

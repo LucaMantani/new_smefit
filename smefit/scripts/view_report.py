@@ -32,6 +32,7 @@ def main():
         help="Local directory for the report. Defaults to ./.",
     )
     parser.add_argument(
+        "-s",
         "--server",
         choices=["public", "private"],
         default=None,

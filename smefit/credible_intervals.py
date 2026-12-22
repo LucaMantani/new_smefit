@@ -7,7 +7,8 @@ samples, a level in percent, and the hard ``(low, high)`` bounds of the
 coefficient's support, or None. Each returns the ``(low, high)`` pieces of the
 region, as a list so that a multimodal posterior can be given several.
 :func:`credible_pull` reads a pull off the same regions: the Gaussian
-standard deviations at whose level the edge of the region reaches zero.
+standard deviations at whose level the edge of the region reaches zero,
+negative when most of the posterior lies below zero.
 
 The HDI relies in two different backends: getdist and arviz. getdist estimates the density: its
 boundary-corrected KDE pins a hard bound (a sign-definite coefficient's 0)
@@ -272,9 +273,14 @@ def credible_pull(
     level puts zero on the edge of the credible region of type
     ``interval_type``: zero is outside every region of a lower level and
     inside every region of a higher one. For a Gaussian posterior of mean
-    ``mu`` and width ``s`` it is ``|mu| / s`` for both types. For two
+    ``mu`` and width ``s`` it is ``mu / s`` for both types. For two
     separate modes either side of zero the HDI pull is large, while the ETI
     pull is close to zero, zero being the median.
+
+    The pull is signed by the side of zero holding more of the posterior, the
+    sign of its median (:func:`_side_of_zero`) For two modes either side of
+    zero the sign therefore only says which mode is the heavier, while the
+    size of the HDI pull says how deep the hole at zero between them is.
 
     Parameters
     ----------
@@ -288,11 +294,12 @@ def credible_pull(
     Returns
     -------
     (float, bool)
-        The pull, to within ``_PULL_TOLERANCE``, and whether it is only a
-        lower bound. It is one when zero lies outside the widest region the
-        draws resolve, the one leaving ``_MIN_DRAWS_OUTSIDE`` effective draws
-        out: the pull is then at least that region's. A pull below that of
-        the ``_MIN_PULL_LEVEL`` percent region, 0.013, is returned as 0.
+        The signed pull, to within ``_PULL_TOLERANCE``, and whether it only
+        bounds the true one. It does when zero lies outside the widest region
+        the draws resolve, the one leaving ``_MIN_DRAWS_OUTSIDE`` effective
+        draws out: the true pull is then at least as far from zero as that
+        region's. A pull below that of the ``_MIN_PULL_LEVEL`` percent region,
+        0.013, is returned as 0.
 
     Raises
     ------
@@ -328,9 +335,30 @@ def credible_pull(
     root = logging.getLogger()
     root.addFilter(_FIRST_GETDIST_WARNING)
     try:
-        return _bisect_pull(reaches_zero, _pull_of(top_level))
+        pull, is_bound = _bisect_pull(reaches_zero, _pull_of(top_level))
     finally:
         root.removeFilter(_FIRST_GETDIST_WARNING)
+    # + 0.0 turns the -0.0 of no pull below zero into 0.0
+    return _side_of_zero(values, bounds) * pull + 0.0, is_bound
+
+
+def _side_of_zero(values: np.ndarray, bounds: Bounds) -> float:
+    """The sign of :func:`credible_pull`: +1 when at least as much of the
+    posterior lies above zero as below it, -1 otherwise.
+
+    On a support that stops at zero it is the side of the support, whatever
+    the draws: a posterior piled up at the edge may have most of its draws at
+    zero itself.
+    """
+    if bounds is not None:
+        low, high = bounds
+        if low == 0.0:
+            return 1.0
+        if high == 0.0:
+            return -1.0
+    above = np.count_nonzero(values > 0.0)
+    below = np.count_nonzero(values < 0.0)
+    return 1.0 if above >= below else -1.0
 
 
 def _bisect_pull(

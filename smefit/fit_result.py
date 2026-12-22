@@ -32,7 +32,7 @@ import pathlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, partial
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -922,11 +922,14 @@ class Fit:
     def pulls(
         self, pull_type: str, params: Sequence[str] | str | None = None
     ) -> Dict[str, Optional[Tuple[float, bool]]]:
-        """How many standard deviations each coefficient's best fit lies from zero.
+        """How many standard deviations each coefficient lies from zero.
 
         One quantity, several ways of measuring it: ``pull_type`` is a key of
-        :data:`_PULL_TYPES`, and each type documents which fits it applies to.
-        A pull is signed.
+        :data:`_PULL_TYPES`, and each type documents which fits it applies to:
+        ``likelihood_ratio`` compares the likelihood at zero and at the best
+        fit (:meth:`_likelihood_ratio_pulls`), ``eti`` and ``hdi`` locate zero
+        in the marginal posterior (:meth:`_marginal_pulls`). A pull is signed,
+        negative when the coefficient lies below zero.
 
         Parameters
         ----------
@@ -1069,20 +1072,21 @@ class Fit:
             pulls[name] = (pull, False)
         return pulls
 
-    def marginal_pulls(
-        self,
-        interval_type: str = "eti",
-        params: Sequence[str] | str | None = None,
+    def _marginal_pulls(
+        self, params: Sequence[str] | str | None, interval_type: str
     ) -> Dict[str, Optional[Tuple[float, bool]]]:
-        """How far zero lies in the marginal posterior of each coefficient.
+        """The ``eti`` and ``hdi`` pull types: how far zero lies in the
+        marginal posterior of each coefficient.
 
         Each pull is read off the coefficient's 1D posterior, every other
         coefficient integrated out, by
         :func:`smefit.credible_intervals.credible_pull`: the Gaussian standard
         deviations at whose level the edge of the credible region of type
-        ``interval_type`` reaches zero. It needs only the stored samples, so it
-        applies to any fit that kept them, a Bayesian update included, and it
-        agrees with the regions :meth:`confidence_bounds` gives.
+        ``interval_type`` reaches zero, negative when most of the posterior
+        lies below zero. It needs only the stored samples, so it applies to
+        any fit that kept them, a global fit or a Bayesian update included, and
+        it agrees with the regions :meth:`confidence_bounds` gives. Nothing is
+        rebuilt.
 
         A coefficient whose prior stops at zero has no ETI pull: zero is the
         lowest value its posterior can take, outside every equal-tailed
@@ -1090,26 +1094,20 @@ class Fit:
         (:func:`smefit.credible_intervals.pull_is_defined`). Its HDI pull is
         zero when the posterior is largest at zero.
 
+        A pull beyond what the samples resolve only bounds the true one.
+
         Parameters
         ----------
-        interval_type : str, optional
-            ``"eti"`` (the default) or ``"hdi"``, as for
-            :meth:`confidence_bounds`.
-        params : list of str or str, optional
+        params : list of str or str or None
             These coefficients, in this order, as ``params_to_plot`` selects
-            them. Every coefficient with samples by default.
-
-        Returns
-        -------
-        dict of str to (float, bool) or None
-            Per coefficient, the pull and whether it is only a lower bound:
-            zero lies beyond what the samples resolve. None for a coefficient
-            that has no pull of this type.
+            them. Every coefficient with samples when None.
+        interval_type : str
+            ``"eti"`` or ``"hdi"``, as for :meth:`confidence_bounds`.
         """
         if not self.fit_results.samples:
             raise ValueError(
                 f"The fit '{self.fit_name}' stored no posterior samples, so it "
-                "has no marginal pulls."
+                f"has no {interval_type} pulls."
             )
         names = select_params(self.bounded_parameters, params, context=self.fit_name)
         prior_bounds = _prior_bounds(self.fit_results)
@@ -1398,6 +1396,9 @@ class PullType:
     compute : callable
         ``(fit, params) -> {name: (pull, is_lower_bound) | None}``, the
         contract of :meth:`Fit.pulls`.
+    needs_samples : bool
+        Whether it reads the stored posterior samples, so that a fit stored
+        without them has no pull of this type (see :func:`pull_settings`).
     """
 
     label: str
@@ -1405,27 +1406,74 @@ class PullType:
         [Fit, Union[Sequence[str], str, None]],
         Dict[str, Optional[Tuple[float, bool]]],
     ]
+    needs_samples: bool = False
 
 
 # The pull types Fit.pulls and the pull_types runcard key accept.
 _PULL_TYPES: Dict[str, PullType] = {
     "likelihood_ratio": PullType("likelihood ratio", Fit._likelihood_ratio_pulls),
+    "eti": PullType(
+        "ETI", partial(Fit._marginal_pulls, interval_type="eti"), needs_samples=True
+    ),
+    "hdi": PullType(
+        "HDI", partial(Fit._marginal_pulls, interval_type="hdi"), needs_samples=True
+    ),
 }
 # What a report plots when the runcard does not say.
-_DEFAULT_PULL_TYPES: List[str] = ["likelihood_ratio"]
+_DEFAULT_PULL_TYPES: List[str] = ["eti"]
+# What a report plots in place of a type that needs samples, for a fit stored
+# without them: the one type that rebuilds the likelihood instead.
+_SAMPLELESS_PULL_TYPE = "likelihood_ratio"
 
 
-def pull_settings(pull_types: Union[str, Sequence[str], None]) -> List[str]:
-    """The ``pull_types`` a report routine was given, as the list it plots:
-    a single name is a one-element list, :data:`_DEFAULT_PULL_TYPES` when None.
+def pull_settings(pull_types: Union[str, Sequence[str], None], fit: Fit) -> List[str]:
+    """The pull types a report routine plots for ``fit``.
+
+    ``pull_types`` is what the routine was given: a single name is a
+    one-element list, and None is :data:`_DEFAULT_PULL_TYPES`.
+
+    A type that reads the posterior (``eti``, ``hdi``) has no pulls for a fit
+    stored without samples. Rather than stop the report, it is replaced by
+    :data:`_SAMPLELESS_PULL_TYPE`, ``likelihood_ratio``, with a warning, and
+    plotted once if that type was asked for too. So a report on a set of
+    individual fits saved without samples needs no ``pull_types`` key.
     """
     if pull_types is None:
-        return list(_DEFAULT_PULL_TYPES)
-    if isinstance(pull_types, str):
-        return [pull_types]
-    if not pull_types:
+        requested = list(_DEFAULT_PULL_TYPES)
+    elif isinstance(pull_types, str):
+        requested = [pull_types]
+    elif not pull_types:
         raise ValueError("pull_types is empty: give at least one type.")
-    return list(pull_types)
+    else:
+        requested = list(pull_types)
+    if fit.fit_results.samples:
+        return requested
+
+    # An unknown name is left for Fit.pulls to refuse.
+    unavailable = [
+        name
+        for name in requested
+        if name in _PULL_TYPES and _PULL_TYPES[name].needs_samples
+    ]
+    if not unavailable:
+        return requested
+    plotted: List[str] = []
+    for name in requested:
+        name = _SAMPLELESS_PULL_TYPE if name in unavailable else name
+        if name not in plotted:
+            plotted.append(name)
+    instead = (
+        f"plotting only its {_SAMPLELESS_PULL_TYPE} pulls"
+        if _SAMPLELESS_PULL_TYPE in requested
+        else f"plotting its {_SAMPLELESS_PULL_TYPE} pulls instead"
+    )
+    log.warning(
+        "Fit '%s' stored no posterior samples, so it has no %s pulls: %s.",
+        fit.fit_name,
+        " or ".join(unavailable),
+        instead,
+    )
+    return plotted
 
 
 # How far above the minimum of its likelihood, in units of chi2, a stored best

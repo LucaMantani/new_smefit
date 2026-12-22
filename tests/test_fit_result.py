@@ -1046,22 +1046,67 @@ def test_likelihood_ratio_pulls_use_the_original_one_parameter_model(
     }
 
 
+def _sampled_fit():
+    return Fit(_make_result(free=["OpA"], samples={"OpA": jnp.zeros(4)}), "sampled")
+
+
+def _sampleless_fit():
+    return Fit(_make_result(free=["OpA"]), "sampleless")
+
+
 @pytest.mark.parametrize(
     ("pull_types", "expected"),
     [
-        (None, ["likelihood_ratio"]),
+        (None, ["eti"]),
         # as an action argument, plot_coefficient_pulls(pull_types="...")
         ("likelihood_ratio", ["likelihood_ratio"]),
+        (("hdi", "likelihood_ratio", "eti"), ["hdi", "likelihood_ratio", "eti"]),
+        # an unknown name is left for Fit.pulls to refuse
         (("b", "a"), ["b", "a"]),
     ],
 )
-def test_pull_settings(pull_types, expected):
-    assert pull_settings(pull_types) == expected
+def test_pull_settings(pull_types, expected, caplog):
+    assert pull_settings(pull_types, _sampled_fit()) == expected
+    assert not caplog.records
 
 
-def test_pull_settings_rejects_an_empty_list():
+def test_pull_settings_reject_an_empty_list():
     with pytest.raises(ValueError, match="pull_types is empty"):
-        pull_settings([])
+        pull_settings([], _sampled_fit())
+
+
+@pytest.mark.parametrize(
+    ("pull_types", "expected", "message"),
+    [
+        # the default
+        (None, ["likelihood_ratio"], "no eti pulls: plotting its likelihood_ratio "),
+        (["eti", "hdi"], ["likelihood_ratio"], "no eti or hdi pulls: plotting its "),
+        # once, in the place of the first type asked for
+        (
+            ["hdi", "likelihood_ratio", "eti"],
+            ["likelihood_ratio"],
+            "no hdi or eti pulls: plotting only its likelihood_ratio pulls.",
+        ),
+    ],
+)
+def test_pull_settings_replace_the_types_needing_samples_for_a_fit_without(
+    pull_types, expected, message, caplog
+):
+    assert pull_settings(pull_types, _sampleless_fit()) == expected
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert "Fit 'sampleless' stored no posterior samples" in record.getMessage()
+    assert message in record.getMessage()
+
+
+def test_pull_settings_leave_a_fit_without_samples_alone_if_it_needs_none(caplog):
+    assert pull_settings("likelihood_ratio", _sampleless_fit()) == ["likelihood_ratio"]
+    assert not caplog.records
+
+
+def test_pull_settings_replace_nothing_for_a_set_of_individual_fits_with_samples():
+    fit = _individual_fit("individual", {"OtG": jnp.zeros(4)})
+    assert pull_settings(None, fit) == ["eti"]
 
 
 def test_pulls_refuse_an_unknown_pull_type():
@@ -1194,7 +1239,7 @@ def test_likelihood_ratio_pulls_refuse_a_non_finite_best_fit(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Fit.marginal_pulls
+# Fit.pulls: the eti and hdi pull types
 # ---------------------------------------------------------------------------
 
 
@@ -1205,34 +1250,53 @@ def _gaussian_draws(mean, width, size=20000):
     return jnp.array(mean + width * norm.ppf((np.arange(size) + 0.5) / size))
 
 
-def test_marginal_pulls_read_each_posterior_in_the_requested_order():
+@pytest.mark.parametrize("pull_type", ["eti", "hdi"])
+def test_marginal_pulls_read_each_posterior_in_the_requested_order(pull_type):
     fit = _joint_fit(
         "global",
         {"OtG": _gaussian_draws(1.0, 0.5), "OpQM": _gaussian_draws(0.0, 1.0)},
     )
 
-    pulls = fit.marginal_pulls("eti", ["OpQM", "OtG"])
+    pulls = fit.pulls(pull_type, ["OpQM", "OtG"])
 
     assert list(pulls) == ["OpQM", "OtG"]
     assert pulls["OpQM"] == (0.0, False)
-    assert pulls["OtG"][0] == pytest.approx(2.0, abs=0.01)
+    assert pulls["OtG"][0] == pytest.approx(2.0, abs=0.05)
     assert not pulls["OtG"][1]
+
+
+@pytest.mark.parametrize("pull_type", ["eti", "hdi"])
+def test_marginal_pulls_are_negative_for_a_posterior_below_zero(pull_type):
+    fit = _joint_fit(
+        "global",
+        {"OtG": _gaussian_draws(-1.0, 0.5), "OpQM": _gaussian_draws(0.6, 0.4)},
+    )
+
+    pulls = fit.pulls(pull_type)
+
+    assert pulls["OtG"] == (pytest.approx(-2.0, abs=0.05), False)
+    assert pulls["OpQM"] == (pytest.approx(1.5, abs=0.05), False)
 
 
 def test_marginal_pulls_read_a_set_of_individual_fits():
     fit = _individual_fit("individual", {"OtG": _gaussian_draws(-0.6, 0.4)})
 
-    [(pull, lower_bound)] = fit.marginal_pulls("eti").values()
+    [(pull, lower_bound)] = fit.pulls("eti").values()
 
-    assert pull == pytest.approx(1.5, abs=0.01)
+    assert pull == pytest.approx(-1.5, abs=0.01)
     assert not lower_bound
 
 
-def test_marginal_pulls_need_posterior_samples():
+@pytest.mark.parametrize("pull_type", ["eti", "hdi"])
+def test_marginal_pulls_need_posterior_samples(pull_type):
+    """Asked for directly, a pull type is never swapped for another: that is
+    for a report to decide (pull_settings)."""
     fit = Fit(fit_results=_make_result(free=["OtG"]), fit_name="no_samples")
 
-    with pytest.raises(ValueError, match="no_samples.*no posterior samples"):
-        fit.marginal_pulls()
+    with pytest.raises(
+        ValueError, match=f"no_samples.*no posterior samples.*no {pull_type} pulls"
+    ):
+        fit.pulls(pull_type)
 
 
 def test_marginal_pulls_pass_a_prior_edge_at_zero_as_a_bound(monkeypatch):
@@ -1243,7 +1307,7 @@ def test_marginal_pulls_pass_a_prior_edge_at_zero_as_a_bound(monkeypatch):
         return 0.0, False
 
     monkeypatch.setattr("smefit.fit_result.credible_pull", recording)
-    _prior_fit({"OtG": _POSITIVE, "OpQM": _GAUSSIAN}).marginal_pulls("hdi")
+    _prior_fit({"OtG": _POSITIVE, "OpQM": _GAUSSIAN}).pulls("hdi")
 
     assert seen == {1.0: (0.0, None), 2.0: None}
 
@@ -1258,8 +1322,8 @@ def test_marginal_pulls_of_a_posterior_piled_up_at_a_prior_edge_at_zero(caplog):
         "OpQM": _gaussian_draws(0.0, 1.0),
     }
 
-    assert fit.marginal_pulls("hdi", "OtG") == {"OtG": (0.0, False)}
-    eti = fit.marginal_pulls("eti")
+    assert fit.pulls("hdi", "OtG") == {"OtG": (0.0, False)}
+    eti = fit.pulls("eti")
     assert eti["OtG"] is None
     assert eti["OpQM"] == (0.0, False)
     assert "No eti pull in fit 'fit' for OtG" in caplog.text

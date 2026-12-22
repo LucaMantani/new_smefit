@@ -1390,11 +1390,14 @@ class smefitConfig(Config):
         """How a report's pull plots measure how far zero lies from a best fit.
 
         A single name or a list of them, from the registry :meth:`Fit.pulls`
-        accepts: ``likelihood_ratio`` (one-parameter fits, from the rebuilt
-        likelihood). Every pull routine taking the key draws one figure per
-        type. Presentation, not a property of any fit, so it is a top-level key
-        read by every routine alike; when it is absent the routines default to
-        ``likelihood_ratio``.
+        accepts: ``eti`` and ``hdi`` (any fit with posterior samples, global
+        fits included, from the marginal posterior) and ``likelihood_ratio``
+        (one-parameter fits, from the rebuilt likelihood). Every pull routine
+        taking the key draws one figure per type. Presentation, not a property
+        of any fit, so it is a top-level key read by every routine alike; when
+        it is absent the routines default to ``eti``. For a fit stored without
+        posterior samples, ``eti`` and ``hdi`` are replaced by
+        ``likelihood_ratio``, with a warning.
         """
         types = [pull_types] if isinstance(pull_types, str) else pull_types
         if not types:

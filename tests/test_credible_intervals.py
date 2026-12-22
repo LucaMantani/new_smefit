@@ -3,6 +3,8 @@ on raw sample arrays, independent of Fit/FitResult. The ETI is exercised through
 Fit.confidence_bounds in test_fit_result.py and serves here as the reference
 the HDI is compared against."""
 
+import math
+
 import numpy as np
 import pytest
 from scipy.stats import norm
@@ -348,10 +350,56 @@ def test_the_pull_search_finds_where_zero_reaches_the_region(monkeypatch):
 def test_the_pull_of_a_gaussian_posterior_is_its_mean_over_its_width(
     interval_type, tolerance, mean
 ):
+    """Signed: a posterior below zero has a negative pull."""
     pull, lower_bound = credible_pull(_gaussian_quantiles(mean, 0.5), interval_type)
 
-    assert pull == pytest.approx(abs(mean) / 0.5, abs=tolerance)
+    assert pull == pytest.approx(mean / 0.5, abs=tolerance)
     assert not lower_bound
+
+
+@pytest.mark.parametrize("interval_type", ["eti", "hdi"])
+def test_a_pull_below_zero_beyond_the_resolved_tail_is_a_negative_bound(
+    interval_type,
+):
+    values = _gaussian_quantiles(-5.0, 0.5, size=10000)
+    resolved = credible_intervals._pull_of(100.0 * (1.0 - 10 / 10000))
+
+    assert credible_pull(values, interval_type) == (pytest.approx(-resolved), True)
+
+
+@pytest.mark.parametrize("interval_type", ["eti", "hdi"])
+def test_no_pull_below_zero_is_not_written_minus_zero(interval_type):
+    pull, _ = credible_pull(_gaussian_quantiles(-0.001, 1.0), interval_type)
+
+    assert pull == 0.0
+    assert math.copysign(1.0, pull) == 1.0
+
+
+@pytest.mark.parametrize(("bounds", "sign"), [((0.0, None), 1.0), ((None, 0.0), -1.0)])
+def test_on_a_support_stopping_at_zero_the_sign_is_the_side_of_the_support(
+    bounds, sign
+):
+    """Even when every draw is at zero itself, as for a posterior piled up at
+    the edge, where counting the draws either side could not tell."""
+    assert credible_intervals._side_of_zero(np.zeros(100), bounds) == sign
+    peak = sign * np.abs(_gaussian_quantiles(1.0, 0.5))
+
+    pull, lower_bound = credible_pull(peak, "hdi", bounds)
+
+    assert np.sign(pull) == sign and abs(pull) > 1.5
+    assert not lower_bound
+
+
+def test_the_sign_of_two_modes_either_side_of_zero_is_the_heavier_one():
+    """Zero in a hole between two modes: the size of the HDI pull is the depth
+    of the hole, its sign the side holding more of the posterior."""
+    values = np.concatenate(
+        [_gaussian_quantiles(-1.0, 0.3, 6000), _gaussian_quantiles(1.0, 0.3, 4000)]
+    )
+
+    pull, _ = credible_pull(values, "hdi")
+
+    assert pull < -2.0
 
 
 def test_zero_between_two_modes_is_a_large_hdi_pull_and_no_eti_pull():

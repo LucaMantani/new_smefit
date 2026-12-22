@@ -1716,8 +1716,17 @@ def test_parse_interval_types_rejects_an_empty_list(cfg):
         cfg.parse_interval_types([])
 
 
-def test_parse_pull_types_wraps_a_single_name(cfg):
-    assert cfg.parse_pull_types("likelihood_ratio") == ["likelihood_ratio"]
+@pytest.mark.parametrize("pull_type", ["likelihood_ratio", "eti", "hdi"])
+def test_parse_pull_types_wraps_a_single_name(cfg, pull_type):
+    assert cfg.parse_pull_types(pull_type) == [pull_type]
+
+
+def test_parse_pull_types_accepts_every_registered_type(cfg):
+    assert cfg.parse_pull_types(["hdi", "likelihood_ratio", "eti"]) == [
+        "hdi",
+        "likelihood_ratio",
+        "eti",
+    ]
 
 
 def test_parse_pull_types_keeps_a_list_in_order(cfg, monkeypatch):

@@ -373,12 +373,23 @@ def plot_coefficient_pulls(
     params_to_plot: Sequence | str | None = None,
     pull_types: str | Sequence | None = None,
 ) -> Iterator[tuple[Figure, str]]:
-    r"""Plot how many standard deviations each coefficient's best fit lies from zero.
+    r"""Plot how many standard deviations each coefficient lies from zero.
 
-    Each bar is a pull of :meth:`Fit.pulls`, signed. ``pull_types`` says how it is
-    measured, one figure per type, each yielded with the type as its suffix:
+    Each bar is a pull of :meth:`Fit.pulls`, signed: it points left for a
+    coefficient below zero. ``pull_types`` says how it is measured, one figure
+    per type, each yielded with the type as its suffix:
 
-    - ``likelihood_ratio`` (the default):
+    - ``eti`` (the default) and ``hdi``: the Gaussian standard deviations at
+      whose level the edge of the coefficient's equal-tailed or
+      highest-density credible interval reaches zero, every other coefficient
+      integrated out, as for ``interval_types`` in the bounds plot and tables.
+      Any fit with posterior samples will do, a global fit or a Bayesian update
+      included, and nothing is rebuilt. A coefficient whose prior stops at zero
+      has no ETI pull, since zero lies outside every equal-tailed interval
+      whatever the posterior; its HDI pull is defined. For two modes either
+      side of zero the HDI pull says how deep the hole at zero is, and its sign
+      only which mode is the heavier.
+    - ``likelihood_ratio``:
       :math:`\mathrm{sign}(\hat c_i)\sqrt{\chi^2(c_i=0)-\chi^2_{\min}}` in the
       likelihood in which only that coefficient was free, every other one
       held at its fixed value. Use a saved set of individual fits or a fit
@@ -390,13 +401,18 @@ def plot_coefficient_pulls(
       which is exact for linear EFT corrections and approximate with
       ``use_quad``.
 
+    A fit stored without posterior samples has no ``eti`` or ``hdi`` pulls: a
+    warning says so, and its ``likelihood_ratio`` pulls are plotted in their
+    place, once (:func:`smefit.fit_result.pull_settings`).
+
     A pull beyond what the fit resolves only bounds the true one, labelled
-    ``>`` (or ``<`` for a negative pull). A coefficient with no pull of a type
+    ``>`` (or ``<`` for a negative pull): for ``eti`` and ``hdi``, zero lies
+    beyond what the samples resolve. A coefficient with no pull of a type
     keeps its row, with no bar, labelled n/a.
 
     ``params_to_plot`` selects and orders the rows from top to bottom.
     """
-    for pull_type in pull_settings(pull_types):
+    for pull_type in pull_settings(pull_types, fit):
         figure = _pull_figure(
             fit.pulls(pull_type, params_to_plot),
             latex_label,
@@ -428,7 +444,8 @@ def _pull_figure(
     xlabel: str,
 ) -> Figure:
     """One horizontal bar per coefficient, top to bottom in the order of
-    ``pulls`` (the return value of :meth:`Fit.pulls`), drawn from zero to its
+    ``pulls`` (the return value of :meth:`Fit.pulls`, of any pull type),
+    drawn from zero to its
     signed pull, with the value written at its end (:func:`_pull_label`).
     The axis is symmetric about zero, with dashed lines at 1 and 2 standard
     deviations either side. A pull of None is a row with no bar, labelled

@@ -1,7 +1,9 @@
-"""Unit tests for smefit.credible_intervals — the HDI estimator on raw sample
-arrays, independent of Fit/FitResult. The ETI is exercised through
+"""Unit tests for smefit.credible_intervals — the HDI estimator and the pull
+on raw sample arrays, independent of Fit/FitResult. The ETI is exercised through
 Fit.confidence_bounds in test_fit_result.py and serves here as the reference
 the HDI is compared against."""
+
+import math
 
 import numpy as np
 import pytest
@@ -10,8 +12,10 @@ from scipy.stats import norm
 from smefit import credible_intervals
 from smefit.credible_intervals import (
     bounds_settings,
+    credible_pull,
     equal_tailed_interval,
     highest_density_interval,
+    pull_is_defined,
 )
 
 
@@ -313,3 +317,221 @@ def test_bounds_settings_reject_an_empty_list(
 ) -> None:
     with pytest.raises(ValueError, match=match):
         bounds_settings(levels, types)
+
+
+# ---------------------------------------------------------------------------
+# credible_pull
+# ---------------------------------------------------------------------------
+
+
+def _gaussian_quantiles(mean: float, width: float, size: int = 20000) -> np.ndarray:
+    """Draws placed at the Gaussian quantiles: a posterior with no sampling noise."""
+    return mean + width * norm.ppf((np.arange(size) + 0.5) / size)
+
+
+def test_the_pull_search_finds_where_zero_reaches_the_region(monkeypatch):
+    """With a region known in closed form, a unit Gaussian centred on 1.5, the
+    search lands on 1.5 standard deviations, within its tolerance."""
+
+    def region(_values, level, _bounds):
+        half_width = credible_intervals._pull_of(level)
+        return [(1.5 - half_width, 1.5 + half_width)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, "exact", region)
+
+    pull, lower_bound = credible_pull(np.arange(1000.0), "exact")
+
+    assert pull == pytest.approx(1.5, abs=credible_intervals._PULL_TOLERANCE)
+    assert not lower_bound
+
+
+@pytest.mark.parametrize(("interval_type", "tolerance"), [("eti", 0.01), ("hdi", 0.05)])
+@pytest.mark.parametrize("mean", [0.4, 1.2, -1.5])
+def test_the_pull_of_a_gaussian_posterior_is_its_mean_over_its_width(
+    interval_type, tolerance, mean
+):
+    """Signed: a posterior below zero has a negative pull."""
+    pull, lower_bound = credible_pull(_gaussian_quantiles(mean, 0.5), interval_type)
+
+    assert pull == pytest.approx(mean / 0.5, abs=tolerance)
+    assert not lower_bound
+
+
+@pytest.mark.parametrize("interval_type", ["eti", "hdi"])
+def test_a_pull_below_zero_beyond_the_resolved_tail_is_a_negative_bound(
+    interval_type,
+):
+    values = _gaussian_quantiles(-5.0, 0.5, size=10000)
+    resolved = credible_intervals._pull_of(100.0 * (1.0 - 10 / 10000))
+
+    assert credible_pull(values, interval_type) == (pytest.approx(-resolved), True)
+
+
+@pytest.mark.parametrize("interval_type", ["eti", "hdi"])
+def test_no_pull_below_zero_is_not_written_minus_zero(interval_type):
+    pull, _ = credible_pull(_gaussian_quantiles(-0.001, 1.0), interval_type)
+
+    assert pull == 0.0
+    assert math.copysign(1.0, pull) == 1.0
+
+
+@pytest.mark.parametrize(("bounds", "sign"), [((0.0, None), 1.0), ((None, 0.0), -1.0)])
+def test_on_a_support_stopping_at_zero_the_sign_is_the_side_of_the_support(
+    bounds, sign
+):
+    """Even when every draw is at zero itself, as for a posterior piled up at
+    the edge, where counting the draws either side could not tell."""
+    assert credible_intervals._side_of_zero(np.zeros(100), bounds) == sign
+    peak = sign * np.abs(_gaussian_quantiles(1.0, 0.5))
+
+    pull, lower_bound = credible_pull(peak, "hdi", bounds)
+
+    assert np.sign(pull) == sign and abs(pull) > 1.5
+    assert not lower_bound
+
+
+def test_the_sign_of_two_modes_either_side_of_zero_is_the_heavier_one():
+    """Zero in a hole between two modes: the size of the HDI pull is the depth
+    of the hole, its sign the side holding more of the posterior."""
+    values = np.concatenate(
+        [_gaussian_quantiles(-1.0, 0.3, 6000), _gaussian_quantiles(1.0, 0.3, 4000)]
+    )
+
+    pull, _ = credible_pull(values, "hdi")
+
+    assert pull < -2.0
+
+
+def test_zero_between_two_modes_is_a_large_hdi_pull_and_no_eti_pull():
+    """Two modes either side of zero, as quadratic terms give: zero is in a
+    hole of the posterior, which only the HDI sees; it is also the median."""
+    values = np.concatenate(
+        [_gaussian_quantiles(-1.0, 0.3, 5000), _gaussian_quantiles(1.0, 0.3, 5000)]
+    )
+
+    assert credible_pull(values, "eti") == (0.0, False)
+    pull, lower_bound = credible_pull(values, "hdi")
+    assert 2.5 < pull < 3.4
+    assert not lower_bound
+
+
+def test_zero_beyond_the_resolved_tail_gives_a_lower_bound():
+    """Zero at 10 standard deviations is outside the widest region the draws
+    resolve, the one leaving 10 of them out: the pull is at least its level."""
+    values = _gaussian_quantiles(5.0, 0.5, size=10000)
+    resolved = credible_intervals._pull_of(100.0 * (1.0 - 10 / 10000))
+
+    for interval_type in ("eti", "hdi"):
+        assert credible_pull(values, interval_type) == (
+            pytest.approx(resolved),
+            True,
+        )
+
+
+def test_zero_at_the_centre_is_no_pull():
+    assert credible_pull(_gaussian_quantiles(0.0, 1.0), "eti") == (0.0, False)
+
+
+def test_the_pull_ignores_nans():
+    values = _gaussian_quantiles(1.0, 0.5)
+    with_nans = np.concatenate([values, [np.nan] * 100])
+
+    assert credible_pull(with_nans, "eti") == credible_pull(values, "eti")
+
+
+def test_the_pull_passes_the_hard_bounds_on(monkeypatch):
+    seen = []
+
+    def region(_values, _level, bounds):
+        seen.append(bounds)
+        return [(-1.0, 1.0)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, "spy", region)
+
+    credible_pull(np.arange(1000.0), "spy", bounds=(0.0, None))
+
+    assert seen and all(bounds == (0.0, None) for bounds in seen)
+
+
+def test_the_pull_rejects_an_unknown_interval_type():
+    with pytest.raises(ValueError, match="Unknown interval_type 'xyz'"):
+        credible_pull(np.arange(1000.0), "xyz")
+
+
+def test_the_pull_needs_more_draws_than_it_leaves_out():
+    with pytest.raises(ValueError, match="too few"):
+        credible_pull(np.arange(10.0), "eti")
+
+
+def test_the_pull_search_shows_only_the_first_getdist_message(monkeypatch, caplog):
+    """getdist warns at every level of the search where its bandwidth fails:
+    one message per run is shown, and the filter goes once the search ends."""
+    import logging
+    import os
+
+    monkeypatch.setattr(
+        credible_intervals, "_GETDIST_DIR", os.path.dirname(os.path.abspath(__file__))
+    )
+    monkeypatch.setattr(credible_intervals._FIRST_GETDIST_WARNING, "shown", False)
+
+    def warning_region(_values, level, _bounds):
+        # stands in for getdist: logs through the root logger from "its" file
+        logging.warning("auto bandwidth for x very small or failed")
+        half_width = credible_intervals._pull_of(level)
+        return [(1.5 - half_width, 1.5 + half_width)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, "warning", warning_region)
+
+    with caplog.at_level(logging.WARNING):
+        credible_pull(np.arange(1000.0), "warning")
+        credible_pull(np.arange(1000.0), "warning")
+
+    [record] = caplog.records
+    assert record.getMessage().startswith("auto bandwidth for x very small or failed")
+    assert "further getdist messages are not shown" in record.getMessage()
+    assert credible_intervals._FIRST_GETDIST_WARNING not in logging.getLogger().filters
+
+
+def test_the_pull_search_shows_every_message_not_from_getdist(monkeypatch, caplog):
+    """Only getdist's repeats are dropped: a message logged through the root
+    logger from any other file is shown every time, and does not use up the
+    one getdist message."""
+    import logging
+
+    monkeypatch.setattr(credible_intervals._FIRST_GETDIST_WARNING, "shown", False)
+
+    def chatty_region(_values, level, _bounds):
+        # logs from this file, which is not getdist's
+        logging.warning("not from getdist")
+        half_width = credible_intervals._pull_of(level)
+        return [(1.5 - half_width, 1.5 + half_width)]
+
+    monkeypatch.setitem(credible_intervals._INTERVAL_TYPES, "chatty", chatty_region)
+
+    with caplog.at_level(logging.WARNING):
+        credible_pull(np.arange(1000.0), "chatty")
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) > 1 and set(messages) == {"not from getdist"}
+    assert not credible_intervals._FIRST_GETDIST_WARNING.shown
+
+
+@pytest.mark.parametrize("bounds", [(0.0, None), (None, 0.0)])
+def test_no_eti_pull_when_zero_is_an_edge_of_the_support(bounds):
+    """Zero is then outside every equal-tailed interval: a peak at zero and a
+    peak far from it would get the same pull. The HDI tells them apart."""
+    assert not pull_is_defined("eti", bounds)
+    assert pull_is_defined("hdi", bounds)
+    with pytest.raises(ValueError, match="No eti pull when zero is an edge"):
+        credible_pull(np.abs(_gaussian_quantiles(0.0, 1.0)), "eti", bounds)
+
+
+@pytest.mark.parametrize("bounds", [None, (None, None)])
+def test_an_eti_pull_away_from_an_edge_is_defined(bounds):
+    assert pull_is_defined("eti", bounds)
+
+
+def test_the_hdi_pull_of_a_peak_at_a_hard_bound_at_zero_is_zero():
+    values = np.abs(_gaussian_quantiles(0.0, 1.0))
+
+    assert credible_pull(values, "hdi", (0.0, None)) == (0.0, False)

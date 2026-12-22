@@ -535,11 +535,14 @@ def test_plot_posterior_correlations_skips_a_coefficient_this_fit_lacks():
     assert [t.get_text() for t in ax.get_yticklabels()] == ["OpA"]
 
 
+@pytest.mark.parametrize("pull_types", ["likelihood_ratio", None])
 @pytest.mark.parametrize("individual", [True, False])
 def test_plot_coefficient_pulls_from_saved_fit(
-    tmp_path, fixtures_data_path, fixtures_theory_path, individual
+    tmp_path, fixtures_data_path, fixtures_theory_path, individual, pull_types, caplog
 ):
-    """Resolve and run the report action for a fit saved without samples."""
+    """Resolve and run the report action for a fit saved without samples.
+    With no pull_types, the default eti has no pulls for it: the likelihood
+    ratio is plotted instead, with a warning."""
     import yaml
     from reportengine import namespaces
     from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
@@ -586,9 +589,10 @@ def test_plot_coefficient_pulls_from_saved_fit(
     report = {
         "fits": [{"name": folder.name, "path": str(tmp_path), "label": "My fit"}],
         "params_to_plot": ["OpB", "OpOther", "OpA"],
-        "pull_types": "likelihood_ratio",
         "latex_labels": {name: "$c$" for name in names},
     }
+    if pull_types is not None:
+        report["pull_types"] = pull_types
     config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
     target = "plot_coefficient_pulls"
     builder = ResourceBuilder(
@@ -603,6 +607,8 @@ def test_plot_coefficient_pulls_from_saved_fit(
 
     ((fig, suffix),) = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
     assert suffix == "likelihood_ratio"
+    fallback = "my_fit' stored no posterior samples, so it has no eti pulls"
+    assert (fallback in caplog.text) == (pull_types is None)
     ax = fig.axes[0]
     assert ax.get_title() == "My fit"
     assert ax.get_xlabel() == r"Pull ($\sigma$, likelihood ratio)"
@@ -657,7 +663,140 @@ def test_pull_label(pull, label):
 
 def test_plot_coefficient_pulls_rejects_joint_fit_even_if_one_row_is_requested():
     with pytest.raises(ValueError, match="one-parameter fits"):
-        list(plot_coefficient_pulls(_fit(), latex_label=_plain, params_to_plot="OpA"))
+        list(
+            plot_coefficient_pulls(
+                _fit(),
+                latex_label=_plain,
+                params_to_plot="OpA",
+                pull_types="likelihood_ratio",
+            )
+        )
+
+
+def _quantile_draws(mean: float, width: float, size: int = 20000) -> list[float]:
+    """Draws at the Gaussian quantiles: a posterior with no sampling noise."""
+    return list(mean + width * scipy.stats.norm.ppf((np.arange(size) + 0.5) / size))
+
+
+def test_plot_coefficient_pulls_draws_eti_and_hdi_pulls_of_a_global_fit():
+    """A global fit: one bar per coefficient, top to bottom in the order
+    asked for, pointing left for a posterior below zero, one figure per pull
+    type, suffixed with it."""
+    fit = _fit(
+        samples={"OpA": _quantile_draws(1.0, 0.5), "OpZZ": _quantile_draws(-0.3, 1.0)},
+        label="Global fit",
+    )
+
+    result = list(
+        plot_coefficient_pulls(
+            fit,
+            latex_label=_plain,
+            params_to_plot=["OpZZ", "OpA"],
+            pull_types=["eti", "hdi"],
+        )
+    )
+
+    assert [suffix for _, suffix in result] == ["eti", "hdi"]
+    for fig, suffix in result:
+        ax = fig.axes[0]
+        assert ax.get_title() == "Global fit"
+        assert ax.get_xlabel() == rf"Pull ($\sigma$, {suffix.upper()})"
+        assert [t.get_text() for t in ax.get_yticklabels()] == ["OpZZ", "OpA"]
+        bars = sorted(ax.containers[0], key=lambda bar: bar.get_y())
+        assert [bar.get_width() for bar in bars] == pytest.approx([-0.3, 2.0], abs=0.05)
+
+
+def test_plot_coefficient_pulls_marks_a_bound_on_either_side_of_zero():
+    """Zero beyond what the draws resolve: the bar only bounds the pull,
+    labelled with a typeset ">", or "<" for a posterior below zero."""
+    fit = _fit(
+        free=["OpA", "OpZZ", "OpB"],
+        samples={
+            "OpA": _quantile_draws(5.0, 0.5, 10000),
+            "OpZZ": _quantile_draws(-5.0, 0.5, 10000),
+            "OpB": _quantile_draws(1.0, 1.0, 10000),
+        },
+    )
+
+    [(fig, _)] = plot_coefficient_pulls(fit, latex_label=_plain, pull_types="eti")
+
+    labels = [text.get_text() for text in fig.axes[0].texts]
+    assert labels[0].startswith("$>$ ")
+    assert labels[1].startswith("$<$ $-$")
+    assert float(labels[2]) == pytest.approx(1.0, abs=0.01)
+
+
+def test_plot_coefficient_pulls_runs_eti_and_hdi_on_a_saved_global_fit(tmp_path):
+    """Resolve and run the report action on a saved joint fit, with no
+    database: the eti and hdi pulls only read the stored samples."""
+    import yaml
+    from reportengine import namespaces
+    from reportengine.resourcebuilder import FuzzyTarget, ResourceBuilder
+
+    from smefit.api import smefitAPI
+
+    folder = tmp_path / "global"
+    _fit(
+        samples={"OpA": _quantile_draws(1.0, 0.5), "OpZZ": _quantile_draws(-0.5, 1.0)}
+    ).fit_results.write(folder)
+    (folder / "input").mkdir()
+    (folder / "input" / "runcard.yaml").write_text(
+        yaml.safe_dump({"actions_": ["run_ultranest_fit"]})
+    )
+    report = {
+        "fits": [{"name": "global", "path": str(tmp_path)}],
+        "pull_types": ["eti", "hdi"],
+    }
+    config = smefitAPI.config_class(report, environment=smefitAPI.loadedenv)
+    target = "plot_coefficient_pulls"
+    builder = ResourceBuilder(
+        config,
+        smefitAPI.provider_loaded,
+        [FuzzyTarget(target, ("fits",), (), ())],
+        perform_final=False,
+    )
+    builder.rootns.update(smefitAPI.loadedenv.ns_dump())
+    builder.resolve_fuzzytargets()
+    builder.execute_sequential()
+
+    result = namespaces.resolve(builder.rootns, [("fits", 0)])[target]
+    assert [suffix for _, suffix in result] == ["eti", "hdi"]
+    for fig, _ in result:
+        widths = [bar.get_width() for bar in fig.axes[0].containers[0]]
+        assert widths == pytest.approx([2.0, -0.5], abs=0.05)
+
+
+def test_plot_coefficient_pulls_keeps_the_row_of_a_refused_pull():
+    """A coefficient whose prior stops at zero has no ETI pull: its row stays,
+    so the ETI and HDI figures have the same rows, with no bar and n/a."""
+    fit = _fit(
+        samples={
+            "OpA": list(np.abs(_quantile_draws(0.0, 1.0))),
+            "OpZZ": _quantile_draws(1.0, 0.5),
+        }
+    )
+    fit.fit_results.prior_specs = {
+        "OpA": {"dist": "uniform", "low": 0.0, "high": 5.0},
+        "OpZZ": {"dist": "uniform", "low": -5.0, "high": 5.0},
+    }
+
+    eti, hdi = plot_coefficient_pulls(
+        fit, latex_label=_plain, pull_types=["eti", "hdi"]
+    )
+
+    for fig, _ in (eti, hdi):
+        assert [t.get_text() for t in fig.axes[0].get_yticklabels()] == ["OpA", "OpZZ"]
+    eti_labels = [text.get_text() for text in eti[0].axes[0].texts]
+    assert eti_labels[0] == "n/a"
+    assert eti[0].axes[0].containers[0][0].get_width() == 0.0
+    assert [text.get_text() for text in hdi[0].axes[0].texts][0] == "0.00"
+
+
+def test_plot_coefficient_pulls_defaults_to_one_eti_figure(caplog):
+    fit = _fit(samples={"OpA": _quantile_draws(1.0, 0.5)}, free=["OpA"])
+    [(_, suffix)] = plot_coefficient_pulls(fit, latex_label=_plain)
+    assert suffix == "eti"
+    assert "no posterior samples" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -1112,6 +1251,7 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
     assert "{@plot_posterior_histograms_comparison@}" in template_text
     assert "{@with fits@}" in template_text
     assert "{@plot_posterior_histograms@}" in template_text
+    assert "{@plot_coefficient_pulls@}" in template_text
     for entry in runcard["fits"]:
         folder = tmp_path / entry["name"]
         _fit(samples={"OpA": _GAUSS, "OpZZ": _GAUSS}).fit_results.write(folder)
@@ -1128,6 +1268,7 @@ def test_plot_posterior_histograms_graph_resolves(tmp_path):
         [
             FuzzyTarget("plot_posterior_histograms_comparison", (), (), ()),
             FuzzyTarget("plot_posterior_histograms", ("fits",), (), ()),
+            FuzzyTarget("plot_coefficient_pulls", ("fits",), (), ()),
         ],
         perform_final=False,
     )

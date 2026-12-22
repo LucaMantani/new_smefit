@@ -38,16 +38,15 @@ fits:
 # The one fit whose datasets are written by `write_dataset_table` (see `actions_` below).
 fit: {name: ultranest_fit, path: '.'}
 
-# Operator pulls: how many standard deviations zero lies from each best fit.
-# `pull_types` says how they are measured, one figure per type; the default,
-# likelihood_ratio, needs a saved one-at-a-time fit or a fit with one free
-# coefficient. A standalone runcard for those fits looks like this:
+# Operator pulls (plot_coefficient_pulls, part 2 below): how many standard
+# deviations each coefficient lies from zero, negative below it. `pull_types`
+# (see Options) says how they are measured. A standalone runcard for the pulls
+# of a saved one-at-a-time fit looks like this:
 #   fits:
 #     - {name: my_individual_fit, path: '.'}
-#   pull_types: [likelihood_ratio]
+#   pull_types: [likelihood_ratio, eti]
 #   actions_:
 #     - fits plot_coefficient_pulls
-# In a report on those fits, use {@plot_coefficient_pulls@} inside {@with fits@}.
 
 # Do not set datasets, coefficients, paths or covariance flags here: each fit
 # brings its own.
@@ -70,6 +69,13 @@ bounds_levels: [68, 95]      # confidence levels, in percent (default: 68 and 95
 # Type of credible intervals. eti (default) leaves the same probability out on each
 # side; hdi keeps the most probable values.
 interval_types: [eti, hdi]
+
+# Pulls, one plot per type. eti (default) and hdi: where zero lies in the
+# posterior, read off the samples, for any fit that kept them, global fits
+# included. likelihood_ratio: from the rebuilt likelihood, for one-at-a-time
+# fits or fits with one free coefficient. A fit with no samples gets its
+# likelihood_ratio pulls instead of eti and hdi, with a warning.
+pull_types: [eti, hdi]
 
 # Mark each fit's best-fit point in its own colour: a dot on its bars in the
 # bounds plot, a dashed line on the histograms, a cross on the contours
@@ -213,6 +219,17 @@ template_text: |
     #### Bounds table
 
     {@coefficient_bounds_table@}
+
+    ### Pulls
+
+    How far zero lies in the posterior of each coefficient, every other
+    coefficient integrated out, in Gaussian standard deviations: the level at
+    which the edge of the credible interval reaches zero, negative when the
+    coefficient lies below zero. One plot per pull type. A value marked > or <
+    is beyond what the samples resolve. A coefficient whose prior stops at
+    zero has no ETI pull, marked n/a.
+
+    {@plot_coefficient_pulls@}
 
     ### Mass reach
 

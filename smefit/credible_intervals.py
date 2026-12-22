@@ -278,7 +278,7 @@ def credible_pull(
     pull is close to zero, zero being the median.
 
     The pull is signed by the side of zero holding more of the posterior, the
-    sign of its median (:func:`_side_of_zero`) For two modes either side of
+    sign of its median (:func:`_side_of_zero`). For two modes either side of
     zero the sign therefore only says which mode is the heavier, while the
     size of the HDI pull says how deep the hole at zero between them is.
 
